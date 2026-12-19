@@ -4,7 +4,7 @@ Asks a Jellyfin server to rescan its libraries (`POST /Library/Refresh`) when a 
 
 ```toml
 [profile.media]
-plugins = ["/home/<you>/.local/lib/haulpass/jellyfin.so"]
+plugins = ["/home/<you>/.local/lib/haulpass/jellyfin"]
 
 [profile.media.plugin.jellyfin]
 url = "http://jellyfin.example:8096"

@@ -1,4 +1,4 @@
-// Command jellyfin is a haulpass run-time plugin: it asks a Jellyfin server to rescan its libraries after a haul stamped new files.
+// Command jellyfin is a haulpass plugin program: it asks a Jellyfin server to rescan its libraries after a haul stamped new files.
 package main
 
 import (
@@ -77,4 +77,4 @@ func (j *Jellyfin) AfterHaul(ctx context.Context, r plugin.Report) (string, erro
 	return fmt.Sprintf("Jellyfin is scanning its libraries (%d new files)", len(r.Stamped)), nil
 }
 
-func main() {}
+func main() { plugin.Serve(New()) }

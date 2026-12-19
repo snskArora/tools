@@ -1,6 +1,6 @@
 # haulpass-plugins
 
-Run-time plugins for [haulpass](https://github.com/snskArora/haulpass). Each folder is one plugin: a Go `package main` that exports `func New() plugin.Plugin` and is built into a `.so`.
+Plugins for [haulpass](https://github.com/snskArora/haulpass). Each folder is one plugin: a small program that haulpass starts and talks to over its plugin protocol.
 
 | Plugin | What it does |
 |---|---|
@@ -10,15 +10,15 @@ Planned: `mergerfs` (pool awareness) and `btrfs` (disk health).
 
 ## Build
 
-Go loads a plugin only when it was built against the same haulpass source, with the same Go version and flags, as the haulpass that loads it. So `go.mod` here points at a haulpass checkout beside this repository (`replace ... => ../../haulpass`), and both are built from it:
-
 ```bash
 cd ~/github/tools/haulpass-plugins
-make                # tests, then builds ../../haulpass/haulpass and every plugin into ~/.local/lib/haulpass/
+make                # tests, then builds every plugin into ~/.local/lib/haulpass/
 ```
 
-`make plugins` builds only the `.so` files, `make host` only haulpass. `HAULPASS=<path>` and `OUT=<folder>` change where haulpass is checked out and where the `.so` files go. It needs Go and a C compiler.
+`make plugins` builds without the tests. `OUT=<folder>` changes where the programs go. It needs Go and nothing else.
 
-Rebuild the plugins when the code of haulpass's `plugin` package changes (any code change there, not only the interfaces), when the Go version changes, or when the build flags change. Changes elsewhere in haulpass do not need it. A stale `.so` is refused with "plugin was built with a different version of package ...".
+A built plugin works with any haulpass that speaks the same plugin protocol version: the release binaries and your own builds alike. It does not have to be rebuilt when haulpass or Go changes. `haulpass plugin check ~/.local/lib/haulpass/jellyfin` shows what a plugin says about itself.
 
-Linux and macOS only. Run-time plugins run on the machine haulpass runs on, with your rights.
+The plugins here are written in Go and use haulpass's `plugin` package (`plugin.Serve`), so `go.mod` points at a haulpass checkout beside this repository (`replace ... => ../../haulpass`). That is a build-time need only.
+
+Plugins run on the machine haulpass runs on, with your rights.
