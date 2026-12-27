@@ -1,0 +1,103 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+)
+
+type Link struct {
+	Label string
+	URL   string
+}
+
+type Config struct {
+	Listen       string
+	HookListen   string
+	PublicURL    string
+	KratosPublic string
+	KratosAdmin  string
+	HydraAdmin   string
+	HookKey      string
+	Links        []Link
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func baseURL(key string, wantHTTPS bool) (string, error) {
+	raw := os.Getenv(key)
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("%s must be an absolute http(s) URL", key)
+	}
+	if wantHTTPS && u.Scheme != "https" {
+		return "", fmt.Errorf("%s must use https", key)
+	}
+	if u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("%s must not carry a query, fragment or credentials", key)
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+func parseLinks(raw string) ([]Link, error) {
+	var links []Link
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		label, target, ok := strings.Cut(item, "=")
+		u, err := url.Parse(target)
+		if !ok || label == "" || err != nil || u.Scheme != "https" || u.Host == "" {
+			return nil, fmt.Errorf("SSO_LINKS entry %q must look like Label=https://host/path", item)
+		}
+		links = append(links, Link{Label: strings.TrimSpace(label), URL: target})
+	}
+	return links, nil
+}
+
+func loadConfig() (Config, error) {
+	c := Config{
+		Listen:     env("SSO_LISTEN", ":3000"),
+		HookListen: env("SSO_HOOK_LISTEN", ":3001"),
+	}
+	var errs []error
+	set := func(dst *string, key string, https bool) {
+		v, err := baseURL(key, https)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		*dst = v
+	}
+	set(&c.PublicURL, "SSO_PUBLIC_URL", true)
+	set(&c.KratosPublic, "KRATOS_PUBLIC_URL", false)
+	set(&c.KratosAdmin, "KRATOS_ADMIN_URL", false)
+	set(&c.HydraAdmin, "HYDRA_ADMIN_URL", false)
+
+	if path := os.Getenv("TOKEN_HOOK_KEY_FILE"); path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("TOKEN_HOOK_KEY_FILE: %w", err))
+		}
+		c.HookKey = strings.TrimSpace(string(b))
+	} else {
+		c.HookKey = os.Getenv("TOKEN_HOOK_KEY")
+	}
+	if len(c.HookKey) < 32 {
+		errs = append(errs, errors.New("the token hook key (TOKEN_HOOK_KEY_FILE or TOKEN_HOOK_KEY) must be at least 32 characters"))
+	}
+
+	links, err := parseLinks(os.Getenv("SSO_LINKS"))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.Links = links
+	return c, errors.Join(errs...)
+}

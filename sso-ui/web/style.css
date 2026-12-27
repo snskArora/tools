@@ -1,0 +1,17 @@
+:root { color-scheme: light dark; --fg: #1b1b1f; --bg: #fbfbfd; --muted: #5c5c66; --line: #dcdce2; --accent: #2a4bd7; --on-accent: #fff; }
+@media (prefers-color-scheme: dark) { :root { --fg: #ececf1; --bg: #121216; --muted: #a0a0ad; --line: #2c2c35; --accent: #8fa6ff; --on-accent: #10101a; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; font: 16px/1.55 system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+header, footer { padding: 1rem 1.5rem; }
+header { border-bottom: 1px solid var(--line); }
+footer { border-top: 1px solid var(--line); font-size: .9rem; }
+nav { display: flex; flex-wrap: wrap; gap: 1.25rem; max-width: 40rem; margin: 0 auto; }
+nav a { color: var(--muted); text-decoration: none; }
+nav a:hover, nav a:focus-visible { color: var(--fg); text-decoration: underline; }
+main { flex: 1; width: 100%; max-width: 40rem; margin: 0 auto; padding: 3rem 1.5rem; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 1rem; }
+p { margin: 0 0 1rem; }
+.detail { color: var(--muted); }
+a { color: var(--accent); }
+.button, button { display: inline-block; padding: .6rem 1.1rem; border: 0; border-radius: .4rem; font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); text-decoration: none; cursor: pointer; }
+.button:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }

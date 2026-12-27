@@ -1,0 +1,125 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+)
+
+var errIdentityUnknown = errors.New("identity not found")
+
+type Identity struct {
+	ID     string `json:"id"`
+	State  string `json:"state"`
+	Traits struct {
+		Username string `json:"username"`
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+	} `json:"traits"`
+	MetadataPublic struct {
+		Groups []string `json:"groups"`
+	} `json:"metadata_public"`
+}
+
+func (i Identity) Active() bool { return i.State == "active" }
+
+type Session struct {
+	ID       string   `json:"id"`
+	Active   bool     `json:"active"`
+	AAL      string   `json:"authenticator_assurance_level"`
+	Identity Identity `json:"identity"`
+}
+
+type sessionState int
+
+const (
+	sessionNone sessionState = iota
+	sessionNeedsSecondFactor
+	sessionOK
+)
+
+type Kratos struct {
+	public string
+	admin  string
+	hc     *http.Client
+}
+
+// Whoami asks Kratos who owns the browser's session cookie. Kratos applies its own
+// "highest available" rule: a person who has a second factor but has not used it in this
+// session gets sessionNeedsSecondFactor.
+func (k *Kratos) Whoami(ctx context.Context, cookie string) (sessionState, *Session, error) {
+	if cookie == "" {
+		return sessionNone, nil, nil
+	}
+	status, b, err := do(ctx, k.hc, call{method: http.MethodGet, base: k.public, path: "/sessions/whoami", cookie: cookie},
+		http.StatusOK, http.StatusUnauthorized, http.StatusForbidden)
+	if err != nil {
+		return sessionNone, nil, err
+	}
+	switch status {
+	case http.StatusUnauthorized:
+		return sessionNone, nil, nil
+	case http.StatusForbidden:
+		var e struct {
+			Error struct {
+				ID string `json:"id"`
+			} `json:"error"`
+		}
+		if err := decode(b, &e, "whoami error"); err != nil {
+			return sessionNone, nil, err
+		}
+		if e.Error.ID != "session_aal2_required" {
+			return sessionNone, nil, errors.New("whoami refused with error id " + e.Error.ID)
+		}
+		return sessionNeedsSecondFactor, nil, nil
+	}
+	var s Session
+	if err := decode(b, &s, "session"); err != nil {
+		return sessionNone, nil, err
+	}
+	if !s.Active || s.Identity.ID == "" {
+		return sessionNone, nil, nil
+	}
+	return sessionOK, &s, nil
+}
+
+func (k *Kratos) GetIdentity(ctx context.Context, id string) (*Identity, error) {
+	status, b, err := do(ctx, k.hc, call{method: http.MethodGet, base: k.admin, path: "/admin/identities/" + url.PathEscape(id)}, http.StatusOK, http.StatusNotFound)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, errIdentityUnknown
+	}
+	var i Identity
+	if err := decode(b, &i, "identity"); err != nil {
+		return nil, err
+	}
+	return &i, nil
+}
+
+// EndSession ends the Kratos session behind the browser's cookie. No session is not an error.
+func (k *Kratos) EndSession(ctx context.Context, cookie string) error {
+	if cookie == "" {
+		return nil
+	}
+	status, b, err := do(ctx, k.hc, call{method: http.MethodGet, base: k.public, path: "/self-service/logout/browser", cookie: cookie}, http.StatusOK, http.StatusUnauthorized)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusUnauthorized {
+		return nil
+	}
+	var flow struct {
+		Token string `json:"logout_token"`
+	}
+	if err := decode(b, &flow, "logout flow"); err != nil {
+		return err
+	}
+	if flow.Token == "" {
+		return errors.New("logout flow without token")
+	}
+	_, _, err = do(ctx, k.hc, call{method: http.MethodGet, base: k.public, path: "/self-service/logout", query: url.Values{"token": {flow.Token}}, cookie: cookie}, http.StatusNoContent, http.StatusSeeOther, http.StatusFound)
+	return err
+}

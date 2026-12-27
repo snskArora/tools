@@ -1,0 +1,123 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"net/url"
+)
+
+//go:embed web/*.html
+var templateFiles embed.FS
+
+//go:embed web/style.css
+var styleCSS []byte
+
+type identityProvider interface {
+	Whoami(ctx context.Context, cookie string) (sessionState, *Session, error)
+	GetIdentity(ctx context.Context, id string) (*Identity, error)
+	EndSession(ctx context.Context, cookie string) error
+}
+
+type oauthProvider interface {
+	GetConsent(ctx context.Context, challenge string) (*ConsentRequest, string, error)
+	AcceptConsent(ctx context.Context, cr *ConsentRequest, claims TokenClaims) (string, error)
+	RejectConsent(ctx context.Context, challenge, description string) error
+	GetLogout(ctx context.Context, challenge string) (*LogoutRequest, string, error)
+	AcceptLogout(ctx context.Context, challenge string) (string, error)
+	GetClient(ctx context.Context, id string) (*OAuthClient, error)
+}
+
+type Server struct {
+	cfg    Config
+	kratos identityProvider
+	hydra  oauthProvider
+	pages  *template.Template
+	log    *slog.Logger
+}
+
+func newServer(cfg Config, k identityProvider, h oauthProvider, log *slog.Logger) (*Server, error) {
+	pages, err := template.ParseFS(templateFiles, "web/*.html")
+	if err != nil {
+		return nil, err
+	}
+	return &Server{cfg: cfg, kratos: k, hydra: h, pages: pages, log: log}, nil
+}
+
+type page struct {
+	Title   string
+	Message string
+	Detail  string
+	Action  *Link
+	Second  *Link
+	Form    *formAction
+	Links   []Link
+}
+
+type formAction struct {
+	Path      string
+	Challenge string
+	Label     string
+}
+
+func (s *Server) render(w http.ResponseWriter, status int, p page) {
+	p.Links = s.cfg.Links
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := s.pages.ExecuteTemplate(w, "page.html", p); err != nil {
+		s.log.Error("render page", "err", err)
+	}
+}
+
+func (s *Server) problem(w http.ResponseWriter, r *http.Request, where string, err error) {
+	s.log.Error(where, "err", err, "path", r.URL.Path)
+	s.render(w, http.StatusBadGateway, page{
+		Title:   "Something went wrong",
+		Message: "The sign-in service could not finish this step. Nothing was granted. Please start again from the app.",
+	})
+}
+
+func (s *Server) publicPath(path string, query url.Values) string {
+	u := s.cfg.PublicURL + path
+	if len(query) > 0 {
+		u += "?" + query.Encode()
+	}
+	return u
+}
+
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) publicHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /consent", s.handleConsent)
+	mux.HandleFunc("GET /logout", s.handleLogoutPage)
+	mux.HandleFunc("POST /logout", s.handleLogoutConfirm)
+	mux.HandleFunc("GET /sso-ui/style.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Write(styleCSS)
+	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		s.render(w, http.StatusNotFound, page{Title: "Page not found", Message: "There is nothing at this address."})
+	})
+	return secure(http.NewCrossOriginProtection().Handler(mux))
+}
+
+func (s *Server) hookHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /hooks/token", s.handleTokenHook)
+	return mux
+}

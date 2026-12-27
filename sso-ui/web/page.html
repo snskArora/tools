@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/sso-ui/style.css">
+</head>
+<body>
+<header>
+<nav>{{range .Links}}<a href="{{.URL}}">{{.Label}}</a>{{end}}</nav>
+</header>
+<main>
+<h1>{{.Title}}</h1>
+<p>{{.Message}}</p>
+{{with .Detail}}<p class="detail">{{.}}</p>{{end}}
+{{with .Form}}<form method="post" action="{{.Path}}">{{with .Challenge}}<input type="hidden" name="logout_challenge" value="{{.}}">{{end}}<button type="submit">{{.Label}}</button></form>{{end}}
+{{with .Action}}<p><a class="button" href="{{.URL}}">{{.Label}}</a></p>{{end}}
+{{with .Second}}<p><a href="{{.URL}}">{{.Label}}</a></p>{{end}}
+</main>
+<footer>
+<nav>{{range .Links}}<a href="{{.URL}}">{{.Label}}</a>{{end}}</nav>
+</footer>
+</body>
+</html>
