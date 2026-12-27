@@ -77,7 +77,7 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	to, err := s.hydra.AcceptConsent(ctx, cr, claimsFor(id, cr.RequestedScope))
+	to, err := s.hydra.AcceptConsent(ctx, cr, claimsFor(id, cr.RequestedScope, session.ID))
 	if err != nil {
 		s.problem(w, r, "accept consent", err)
 		return

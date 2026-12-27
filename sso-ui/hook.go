@@ -13,6 +13,7 @@ type tokenHookRequest struct {
 		IDToken struct {
 			Subject string `json:"subject"`
 		} `json:"id_token"`
+		Extra map[string]any `json:"extra"`
 	} `json:"session"`
 	Request struct {
 		ClientID      string   `json:"client_id"`
@@ -26,7 +27,8 @@ type tokenHookResponse struct {
 }
 
 // handleTokenHook is called by Hydra each time it issues tokens. For a person's tokens it
-// re-reads the account, so a disabled account or a lost group stops the next refresh.
+// re-reads the account and the sign-in session, so a disabled account, a lost group or a
+// sign-out stops the next refresh.
 func (s *Server) handleTokenHook(w http.ResponseWriter, r *http.Request) {
 	want := "Bearer " + s.cfg.HookKey
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(want)) != 1 {
@@ -68,6 +70,17 @@ func (s *Server) handleTokenHook(w http.ResponseWriter, r *http.Request) {
 		refuse("account is disabled")
 		return
 	}
+	sessionID, _ := req.Session.Extra[sessionClaim].(string)
+	alive, err := s.kratos.SessionActive(ctx, sessionID, subject)
+	if err != nil {
+		s.log.Error("token hook: get session", "err", err)
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	if !alive {
+		refuse("sign-in session ended")
+		return
+	}
 	client, err := s.hydra.GetClient(ctx, clientID)
 	if errors.Is(err, errClientUnknown) {
 		refuse("app no longer exists")
@@ -83,5 +96,5 @@ func (s *Server) handleTokenHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tokenHookResponse{Session: claimsFor(*id, req.Request.GrantedScopes)})
+	json.NewEncoder(w).Encode(tokenHookResponse{Session: claimsFor(*id, req.Request.GrantedScopes, sessionID)})
 }

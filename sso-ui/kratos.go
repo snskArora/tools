@@ -123,3 +123,24 @@ func (k *Kratos) EndSession(ctx context.Context, cookie string) error {
 	_, _, err = do(ctx, k.hc, call{method: http.MethodGet, base: k.public, path: "/self-service/logout", query: url.Values{"token": {flow.Token}}, cookie: cookie}, http.StatusNoContent, http.StatusSeeOther, http.StatusFound)
 	return err
 }
+
+// SessionActive reports whether the Kratos session still exists, is active and belongs to the
+// identity. Signing out, expiry, and an admin ending the person's sessions all make it false.
+func (k *Kratos) SessionActive(ctx context.Context, sessionID, identityID string) (bool, error) {
+	if sessionID == "" {
+		return false, nil
+	}
+	status, b, err := do(ctx, k.hc, call{method: http.MethodGet, base: k.admin, path: "/admin/sessions/" + url.PathEscape(sessionID), query: url.Values{"expand": {"identity"}}},
+		http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
+	if err != nil {
+		return false, err
+	}
+	if status != http.StatusOK {
+		return false, nil
+	}
+	var s Session
+	if err := decode(b, &s, "session"); err != nil {
+		return false, err
+	}
+	return s.Active && s.Identity.ID == identityID, nil
+}

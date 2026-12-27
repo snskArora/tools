@@ -16,14 +16,17 @@ import (
 const testKey = "0123456789abcdef0123456789abcdef"
 
 type fakeKratos struct {
-	state      sessionState
-	session    *Session
-	whoamiErr  error
-	identity   *Identity
-	identErr   error
-	ended      int
-	endErr     error
-	gotCookies []string
+	state       sessionState
+	session     *Session
+	whoamiErr   error
+	identity    *Identity
+	identErr    error
+	ended       int
+	sessionDead bool
+	sessionErr  error
+	gotSession  string
+	endErr      error
+	gotCookies  []string
 }
 
 func (f *fakeKratos) Whoami(_ context.Context, cookie string) (sessionState, *Session, error) {
@@ -32,6 +35,10 @@ func (f *fakeKratos) Whoami(_ context.Context, cookie string) (sessionState, *Se
 }
 func (f *fakeKratos) GetIdentity(context.Context, string) (*Identity, error) {
 	return f.identity, f.identErr
+}
+func (f *fakeKratos) SessionActive(_ context.Context, sessionID, _ string) (bool, error) {
+	f.gotSession = sessionID
+	return sessionID != "" && !f.sessionDead, f.sessionErr
 }
 func (f *fakeKratos) EndSession(context.Context, string) error { f.ended++; return f.endErr }
 
@@ -166,7 +173,7 @@ func TestConsent(t *testing.T) {
 }
 
 func TestConsentClaimsFollowScopes(t *testing.T) {
-	k := &fakeKratos{state: sessionOK, session: &Session{Active: true, AAL: "aal2", Identity: person("grafana")}}
+	k := &fakeKratos{state: sessionOK, session: &Session{ID: "s-9", Active: true, AAL: "aal2", Identity: person("grafana")}}
 	h := &fakeHydra{consent: &ConsentRequest{Challenge: "c1", Subject: "user-1", RequestedScope: []string{"openid", "email"}, Client: app("grafana")}}
 	get(testServer(t, k, h), "/consent?consent_challenge=c1", &http.Cookie{Name: "ory_kratos_session", Value: "v"})
 	if h.accepted == nil {
@@ -178,6 +185,9 @@ func TestConsentClaimsFollowScopes(t *testing.T) {
 	}
 	if g, _ := c["groups"].([]string); len(g) != 1 || g[0] != "grafana" {
 		t.Errorf("groups %v", c["groups"])
+	}
+	if h.accepted.AccessToken[sessionClaim] != "s-9" || c[sessionClaim] != nil {
+		t.Errorf("session claim: access %v id %v", h.accepted.AccessToken[sessionClaim], c[sessionClaim])
 	}
 	if k.gotCookies[0] != "ory_kratos_session=v" {
 		t.Errorf("cookie forwarded as %q", k.gotCookies[0])
@@ -286,7 +296,7 @@ func hook(s *Server, key, body string) *httptest.ResponseRecorder {
 
 func TestTokenHook(t *testing.T) {
 	body := func(grant string) string {
-		return `{"session":{"id_token":{"subject":"user-1","id_token_claims":{"sub":"user-1"}}},"request":{"client_id":"grafana","granted_scopes":["openid","profile"],"grant_types":["` + grant + `"]}}`
+		return `{"session":{"id_token":{"subject":"user-1","id_token_claims":{"sub":"user-1"}},"extra":{"sso_session":"sess-1","groups":["x"]}},"request":{"client_id":"grafana","granted_scopes":["openid","profile"],"grant_types":["` + grant + `"]}}`
 	}
 	active, grafana := person("grafana"), app("grafana")
 	disabled := person("grafana")
@@ -310,6 +320,9 @@ func TestTokenHook(t *testing.T) {
 		{name: "deleted account", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identErr: errIdentityUnknown}, status: 403},
 		{name: "group removed", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identity: &moved}, hydra: fakeHydra{client: &grafana}, status: 403},
 		{name: "deleted app", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identity: &active}, hydra: fakeHydra{clientErr: errClientUnknown}, status: 403},
+		{name: "signed out", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identity: &active, sessionDead: true}, hydra: fakeHydra{client: &grafana}, status: 403},
+		{name: "token from before session binding", key: testKey, body: `{"session":{"id_token":{"subject":"user-1"},"extra":{}},"request":{"client_id":"grafana","grant_types":["refresh_token"]}}`, kratos: fakeKratos{identity: &active}, hydra: fakeHydra{client: &grafana}, status: 403},
+		{name: "session lookup fails", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identity: &active, sessionErr: errors.New("boom")}, hydra: fakeHydra{client: &grafana}, status: 502},
 		{name: "kratos down", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identErr: errors.New("boom")}, status: 502},
 		{name: "no subject", key: testKey, body: `{"session":{},"request":{"client_id":"grafana","grant_types":["refresh_token"]}}`, status: 403},
 		{name: "bad json", key: testKey, body: `{`, status: 400},
@@ -327,6 +340,9 @@ func TestTokenHook(t *testing.T) {
 			var out tokenHookResponse
 			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 				t.Fatal(err)
+			}
+			if out.Session.AccessToken[sessionClaim] != "sess-1" || out.Session.IDToken[sessionClaim] != nil {
+				t.Errorf("session claim: access %v id %v", out.Session.AccessToken[sessionClaim], out.Session.IDToken[sessionClaim])
 			}
 			for _, claims := range []map[string]any{out.Session.IDToken, out.Session.AccessToken} {
 				if claims["preferred_username"] != "asha" || claims["name"] != "Asha" || claims["email"] != nil || claims["groups"] == nil {

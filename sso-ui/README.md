@@ -27,7 +27,7 @@ Claims put in the tokens: `groups` always; `email` with the `email` scope; `pref
 
 ### Token hook
 
-On each code exchange and each refresh, the account and the app are read again. A disabled or deleted account, or one that lost its group, gets no new token, and the claims are rebuilt from the current account. Other grant types pass through unchanged. Hydra must send `Authorization: Bearer <key>`.
+On each code exchange and each refresh, the account, the app and the sign-in session are read again. A disabled or deleted account, one that lost its group, or one whose sign-in session has ended (signed out, expired, or ended by the admin) gets no new token, and the claims are rebuilt from the current account. Other grant types pass through unchanged. Hydra must send `Authorization: Bearer <key>`.
 
 ### Sign-out
 

@@ -2,9 +2,13 @@ package main
 
 import "slices"
 
+// sessionClaim ties the tokens to the Kratos session they were issued under. It travels only in
+// the access token's server-side data, never in the ID token an app sees.
+const sessionClaim = "sso_session"
+
 // claimsFor builds the claims an app receives. Groups are always included; email and
 // profile claims follow the granted scopes.
-func claimsFor(id Identity, scopes []string) TokenClaims {
+func claimsFor(id Identity, scopes []string, sessionID string) TokenClaims {
 	groups := id.MetadataPublic.Groups
 	if groups == nil {
 		groups = []string{}
@@ -22,7 +26,9 @@ func claimsFor(id Identity, scopes []string) TokenClaims {
 		}
 		return m
 	}
-	return TokenClaims{IDToken: build(), AccessToken: build()}
+	access := build()
+	access[sessionClaim] = sessionID
+	return TokenClaims{IDToken: build(), AccessToken: access}
 }
 
 // permitted reports whether the person is in at least one group the app allows.

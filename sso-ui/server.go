@@ -21,6 +21,7 @@ var themeJS []byte
 type identityProvider interface {
 	Whoami(ctx context.Context, cookie string) (sessionState, *Session, error)
 	GetIdentity(ctx context.Context, id string) (*Identity, error)
+	SessionActive(ctx context.Context, sessionID, identityID string) (bool, error)
 	EndSession(ctx context.Context, cookie string) error
 }
 

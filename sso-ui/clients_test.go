@@ -113,11 +113,11 @@ func TestHydraConsent(t *testing.T) {
 	if _, _, err := h.GetConsent(ctx, "nope"); !errors.Is(err, errChallengeUnknown) {
 		t.Fatalf("err %v", err)
 	}
-	to, err := h.AcceptConsent(ctx, cr, claimsFor(person("grafana"), cr.RequestedScope))
+	to, err := h.AcceptConsent(ctx, cr, claimsFor(person("grafana"), cr.RequestedScope, "s-1"))
 	if err != nil || to == "" {
 		t.Fatalf("to %q err %v", to, err)
 	}
-	want := `{"grant_scope":["openid"],"grant_access_token_audience":[],"remember":false,"session":{"id_token":{"groups":["grafana"]},"access_token":{"groups":["grafana"]}}}`
+	want := `{"grant_scope":["openid"],"grant_access_token_audience":[],"remember":false,"session":{"id_token":{"groups":["grafana"]},"access_token":{"groups":["grafana"],"sso_session":"s-1"}}}`
 	if gotBody != want {
 		t.Fatalf("accept body\n got %s\nwant %s", gotBody, want)
 	}
@@ -127,6 +127,40 @@ func TestAllowedGroupsBadMetadata(t *testing.T) {
 	for _, md := range []string{``, `null`, `"x"`, `{"allowed_groups":"admins"}`, `{}`} {
 		if g := (OAuthClient{Metadata: []byte(md)}).AllowedGroups(); len(g) != 0 {
 			t.Errorf("metadata %q gave %v", md, g)
+		}
+	}
+}
+
+func TestSessionActive(t *testing.T) {
+	base, hc := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/admin/sessions/live":
+			w.Write([]byte(`{"id":"live","active":true,"identity":{"id":"u"}}`))
+		case "/admin/sessions/ended":
+			w.Write([]byte(`{"id":"ended","active":false,"identity":{"id":"u"}}`))
+		case "/admin/sessions/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	k := &Kratos{admin: base, hc: hc}
+	ctx := context.Background()
+	cases := []struct {
+		session, identity string
+		want, err         bool
+	}{
+		{"live", "u", true, false},
+		{"live", "someone-else", false, false},
+		{"ended", "u", false, false},
+		{"gone", "u", false, false},
+		{"", "u", false, false},
+		{"broken", "u", false, true},
+	}
+	for _, c := range cases {
+		got, err := k.SessionActive(ctx, c.session, c.identity)
+		if got != c.want || (err != nil) != c.err {
+			t.Errorf("SessionActive(%q, %q) = %v, %v", c.session, c.identity, got, err)
 		}
 	}
 }
