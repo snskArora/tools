@@ -44,11 +44,15 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 	id := session.Identity
 	app := cr.Client.DisplayName()
 	deny := func(reason, title, message string) {
-		if err := s.hydra.RejectConsent(ctx, challenge, reason); err != nil {
+		p := page{Title: title, Message: message, Action: &Link{Label: "Sign out", URL: "/logout"}}
+		back, err := s.hydra.RejectConsent(ctx, challenge, reason)
+		if err != nil {
 			s.log.Error("reject consent", "err", err, "client", cr.Client.ID)
+		} else {
+			p.Second = &Link{Label: "Back to " + app, URL: back}
 		}
 		s.log.Warn("consent denied", "reason", reason, "client", cr.Client.ID, "subject", cr.Subject)
-		s.render(w, http.StatusForbidden, page{Title: title, Message: message, Action: &Link{Label: "Sign out", URL: "/logout"}})
+		s.render(w, http.StatusForbidden, p)
 	}
 	if id.ID != cr.Subject {
 		deny("session belongs to a different account", "Signed in as someone else", "This browser is signed in with a different account than the one that started this sign-in. Sign out and try again from the app.")

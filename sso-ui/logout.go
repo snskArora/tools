@@ -41,6 +41,15 @@ func (s *Server) finishLogout(w http.ResponseWriter, r *http.Request, challenge 
 func (s *Server) handleLogoutPage(w http.ResponseWriter, r *http.Request) {
 	challenge := r.URL.Query().Get("logout_challenge")
 	if challenge == "" {
+		state, _, err := s.kratos.Whoami(r.Context(), r.Header.Get("Cookie"))
+		if err != nil {
+			s.problem(w, r, "whoami", err)
+			return
+		}
+		if state == sessionNone {
+			s.render(w, http.StatusOK, page{Title: "You are not signed in", Message: "There is no session in this browser to sign out of.", Action: &Link{Label: "Sign in", URL: "/login"}})
+			return
+		}
 		s.render(w, http.StatusOK, page{Title: "Sign out?", Message: "This signs you out of this browser's session here and tells your apps to sign you out too.", Form: &formAction{Path: "/logout", Label: "Sign out"}})
 		return
 	}

@@ -56,9 +56,9 @@ func (f *fakeHydra) AcceptConsent(_ context.Context, _ *ConsentRequest, c TokenC
 	f.accepted = &c
 	return "https://app.example/callback?code=x", f.acceptErr
 }
-func (f *fakeHydra) RejectConsent(_ context.Context, _ string, reason string) error {
+func (f *fakeHydra) RejectConsent(_ context.Context, _ string, reason string) (string, error) {
 	f.rejected = reason
-	return nil
+	return "https://auth.example/oauth2/auth?consent_verifier=denied", nil
 }
 func (f *fakeHydra) GetLogout(context.Context, string) (*LogoutRequest, string, error) {
 	return f.logout, "", f.logoutErr
@@ -128,7 +128,7 @@ func TestConsent(t *testing.T) {
 		{name: "no session goes to login", kratos: fakeKratos{state: sessionNone}, hydra: fakeHydra{consent: request()}, status: 303, location: "https://auth.example/self-service/login/browser?return_to=" + url.QueryEscape("https://auth.example/consent?consent_challenge=c1")},
 		{name: "second factor not used goes to step-up", kratos: fakeKratos{state: sessionNeedsSecondFactor}, hydra: fakeHydra{consent: request()}, status: 303, location: "https://auth.example/self-service/login/browser?aal=aal2&return_to=" + url.QueryEscape("https://auth.example/consent?consent_challenge=c1")},
 		{name: "no second factor enrolled shows setup page", kratos: fakeKratos{state: sessionOK, session: sess("aal1", person("grafana"))}, hydra: fakeHydra{consent: request()}, status: 200, body: "Set up two-step verification"},
-		{name: "wrong group denied", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person("airflow"))}, hydra: fakeHydra{consent: request()}, status: 403, body: "No access to Grafana", rejected: true},
+		{name: "wrong group denied", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person("airflow"))}, hydra: fakeHydra{consent: request()}, status: 403, body: "consent_verifier=denied", rejected: true},
 		{name: "no groups denied", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person())}, hydra: fakeHydra{consent: request()}, status: 403, rejected: true},
 		{name: "app without allowed groups denies everyone", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person("admins"))}, hydra: fakeHydra{consent: &ConsentRequest{Challenge: "c1", Subject: "user-1", Client: OAuthClient{ID: "x"}}}, status: 403, rejected: true},
 		{name: "different account denied", kratos: fakeKratos{state: sessionOK, session: sess("aal2", other)}, hydra: fakeHydra{consent: request()}, status: 403, body: "Signed in as someone else", rejected: true},
@@ -204,8 +204,15 @@ func post(s *Server, form url.Values, headers map[string]string) *httptest.Respo
 func TestLogout(t *testing.T) {
 	marker := &http.Cookie{Name: logoutCookie, Value: "1"}
 
+	t.Run("plain visit without a session says so", func(t *testing.T) {
+		k, h := &fakeKratos{state: sessionNone}, &fakeHydra{}
+		w := get(testServer(t, k, h), "/logout")
+		if w.Code != 200 || strings.Contains(w.Body.String(), `method="post"`) || !strings.Contains(w.Body.String(), "not signed in") {
+			t.Fatalf("status %d body %s", w.Code, w.Body.String())
+		}
+	})
 	t.Run("plain visit asks first", func(t *testing.T) {
-		k, h := &fakeKratos{}, &fakeHydra{}
+		k, h := &fakeKratos{state: sessionOK}, &fakeHydra{}
 		w := get(testServer(t, k, h), "/logout")
 		if w.Code != 200 || !strings.Contains(w.Body.String(), `method="post"`) || k.ended != 0 {
 			t.Fatalf("status %d ended %d", w.Code, k.ended)
@@ -339,6 +346,20 @@ func TestHookNotOnPublicListener(t *testing.T) {
 	s.publicHandler().ServeHTTP(w, r)
 	if w.Code != 404 {
 		t.Fatalf("status %d, want 404", w.Code)
+	}
+}
+
+func TestAssets(t *testing.T) {
+	s := testServer(t, &fakeKratos{}, &fakeHydra{})
+	for path, kind := range map[string]string{"/sso-ui/style.css": "text/css", "/sso-ui/theme.js": "text/javascript"} {
+		w := get(s, path)
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), kind) || w.Body.Len() == 0 {
+			t.Errorf("%s: status %d type %q", path, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+	w := get(s, "/logout")
+	if !strings.Contains(w.Body.String(), "data-theme-toggle") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Error("theme toggle or script policy missing")
 	}
 }
 

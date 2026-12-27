@@ -10,13 +10,13 @@ The login, settings and recovery pages are not here yet; a stock Ory image serve
 |---|---|---|
 | `GET /consent` | public | Hydra sends the browser here after login. No page is shown when all is well. |
 | `GET /logout`, `POST /logout` | public | Sign-out for this browser: ends the Kratos session, then lets Hydra end its own and notify apps. |
-| `GET /sso-ui/style.css` | public | Stylesheet for the pages. |
+| `GET /sso-ui/style.css`, `GET /sso-ui/theme.js` | public | Stylesheet and the light/dark toggle (same colors and `localStorage` key `theme` as the other sites; the choice is per hostname). |
 | `GET /healthz` | public | Liveness. |
 | `POST /hooks/token` | internal | Called by Hydra every time it issues tokens. |
 
 ### Consent rules
 
-Tokens are granted only if all of these hold. Otherwise nothing is granted.
+Tokens are granted only if all of these hold. Otherwise nothing is granted, and the refusal page offers a link back to the app, which then receives `access_denied`.
 
 1. The browser has a live Kratos session, and it belongs to the same account Hydra is asking about.
 2. The account is active.
@@ -31,7 +31,7 @@ On each code exchange and each refresh, the account and the app are read again. 
 
 ### Sign-out
 
-A sign-out started by an app with the person's ID token goes straight through. A plain visit to `/logout`, or a sign-out link from anywhere else, shows a confirmation button first, so another site cannot sign people out with a link. The form is protected by Go's cross-origin check (`Sec-Fetch-Site` / `Origin`).
+A sign-out started by an app with the person's ID token goes straight through. A visit to `/logout` with no session says so. A plain visit with a session, or a sign-out link from anywhere else, shows a confirmation button first, so another site cannot sign people out with a link. The form is protected by Go's cross-origin check (`Sec-Fetch-Site` / `Origin`).
 
 ## Configuration
 

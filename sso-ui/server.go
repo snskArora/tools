@@ -15,6 +15,9 @@ var templateFiles embed.FS
 //go:embed web/style.css
 var styleCSS []byte
 
+//go:embed web/theme.js
+var themeJS []byte
+
 type identityProvider interface {
 	Whoami(ctx context.Context, cookie string) (sessionState, *Session, error)
 	GetIdentity(ctx context.Context, id string) (*Identity, error)
@@ -24,7 +27,7 @@ type identityProvider interface {
 type oauthProvider interface {
 	GetConsent(ctx context.Context, challenge string) (*ConsentRequest, string, error)
 	AcceptConsent(ctx context.Context, cr *ConsentRequest, claims TokenClaims) (string, error)
-	RejectConsent(ctx context.Context, challenge, description string) error
+	RejectConsent(ctx context.Context, challenge, description string) (string, error)
 	GetLogout(ctx context.Context, challenge string) (*LogoutRequest, string, error)
 	AcceptLogout(ctx context.Context, challenge string) (string, error)
 	GetClient(ctx context.Context, id string) (*OAuthClient, error)
@@ -90,7 +93,7 @@ func (s *Server) publicPath(path string, query url.Values) string {
 func secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
@@ -104,11 +107,15 @@ func (s *Server) publicHandler() http.Handler {
 	mux.HandleFunc("GET /consent", s.handleConsent)
 	mux.HandleFunc("GET /logout", s.handleLogoutPage)
 	mux.HandleFunc("POST /logout", s.handleLogoutConfirm)
-	mux.HandleFunc("GET /sso-ui/style.css", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		w.Write(styleCSS)
-	})
+	asset := func(path, contentType string, body []byte) {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", contentType)
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			w.Write(body)
+		})
+	}
+	asset("/sso-ui/style.css", "text/css; charset=utf-8", styleCSS)
+	asset("/sso-ui/theme.js", "text/javascript; charset=utf-8", themeJS)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusNotFound, page{Title: "Page not found", Message: "There is nothing at this address."})

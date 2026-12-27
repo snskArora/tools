@@ -131,10 +131,14 @@ func (h *Hydra) AcceptConsent(ctx context.Context, cr *ConsentRequest, claims To
 	return redirectTarget(b, "consent accept")
 }
 
-func (h *Hydra) RejectConsent(ctx context.Context, challenge, description string) error {
+// RejectConsent refuses the request and returns the URL that takes the browser back to the app with the refusal.
+func (h *Hydra) RejectConsent(ctx context.Context, challenge, description string) (string, error) {
 	body := rejectBody{Error: "access_denied", Description: description, StatusCode: http.StatusForbidden}
-	_, _, err := do(ctx, h.hc, call{method: http.MethodPut, base: h.admin, path: "/admin/oauth2/auth/requests/consent/reject", query: challengeQuery("consent_challenge", challenge), body: body}, http.StatusOK)
-	return err
+	_, b, err := do(ctx, h.hc, call{method: http.MethodPut, base: h.admin, path: "/admin/oauth2/auth/requests/consent/reject", query: challengeQuery("consent_challenge", challenge), body: body}, http.StatusOK)
+	if err != nil {
+		return "", err
+	}
+	return redirectTarget(b, "consent reject")
 }
 
 func (h *Hydra) GetLogout(ctx context.Context, challenge string) (*LogoutRequest, string, error) {
