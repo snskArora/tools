@@ -9,7 +9,7 @@ The login, settings and recovery pages are not here yet; a stock Ory image serve
 | Endpoint | Listener | Purpose |
 |---|---|---|
 | `GET /consent` | public | Hydra sends the browser here after login. No page is shown when all is well. |
-| `GET /logout`, `POST /logout` | public | Sign-out for this browser: ends the Kratos session, then lets Hydra end its own and notify apps. |
+| `GET /logout`, `POST /logout` | public | Sign-out for this browser: ends the Kratos session, then lets Hydra end its own. |
 | `GET /sso-ui/style.css`, `GET /sso-ui/theme.js` | public | Stylesheet and the light/dark toggle (same colors and `localStorage` key `theme` as the other sites; the choice is per hostname). |
 | `GET /healthz` | public | Liveness. |
 | `POST /hooks/token` | internal | Called by Hydra every time it issues tokens. |
@@ -31,7 +31,9 @@ On each code exchange and each refresh, the account, the app and the sign-in ses
 
 ### Sign-out
 
-A sign-out started by an app with the person's ID token goes straight through. A visit to `/logout` with no session says so. A plain visit with a session, or a sign-out link from anywhere else, shows a confirmation button first, so another site cannot sign people out with a link. The form is protected by Go's cross-origin check (`Sec-Fetch-Site` / `Origin`).
+`/logout` ends the Kratos session of this browser, then has Hydra end its own session. Hydra notifies only apps that registered a logout address; the others follow at their next token refresh. A sign-out goes straight through in two cases only: the person just confirmed it on this page, or an app started it with the ID token of the account this browser is signed in as (or the browser is not signed in at all). Every other request shows a confirmation button first: a bare link, a link from another site, or an ID token that belongs to someone else. The form is protected by Go's cross-origin check (`Sec-Fetch-Site` / `Origin`).
+
+A visit with no session says "You are not signed in". If the browser still holds Hydra's remembered login (for example after a sign-out on the stock pages, which ends only the Kratos session), the button is shown so that it can be cleared. Set Hydra's `urls.post_logout_redirect` to `/logout`, so that every sign-out ends on this page: if Hydra had nothing to end, the page drops the leftover cookie itself.
 
 ## Configuration
 
@@ -43,6 +45,7 @@ A sign-out started by an app with the person's ID token goes straight through. A
 | `HYDRA_ADMIN_URL` | yes | Hydra admin API, in-cluster |
 | `TOKEN_HOOK_KEY_FILE` or `TOKEN_HOOK_KEY` | yes | Shared key for the token hook, 32 characters or more |
 | `SSO_LINKS` | no | Header and footer links: `Home=https://example.org,Notes=https://notes.example.org` |
+| `SSO_APP_ORIGINS` | no | Space-separated origins of the apps (`https://*.example.org`), added to the pages' `form-action` policy so that a confirmed sign-out can redirect back to an app |
 | `SSO_LISTEN` | no | Public listener, default `:3000` |
 | `SSO_HOOK_LISTEN` | no | Internal listener, default `:3001`. Never route it publicly. |
 
@@ -57,7 +60,7 @@ make build
 
 ## Image
 
-Every push to `main` that touches this folder runs [the workflow](../.github/workflows/sso-ui.yml): tests, a static binary, an image `FROM scratch` pushed to `ghcr.io/snskarora/tools/sso-ui:<UTC yyyymmddHHMMSS>-<short sha>`, and a keyless cosign signature tied to that workflow. Verify one:
+Every push to `main` that changes this folder (Markdown files aside) or the workflow itself runs [the workflow](../.github/workflows/sso-ui.yml): tests, a static binary, an image `FROM scratch` pushed to `ghcr.io/snskarora/tools/sso-ui:<commit time, UTC yyyymmddHHMMSS>-<short sha>` (the commit's time, not the build's, so re-running an old build cannot produce a newer tag), and a keyless cosign signature tied to that workflow. Verify one:
 
 ```
 cosign verify ghcr.io/snskarora/tools/sso-ui:<tag> \

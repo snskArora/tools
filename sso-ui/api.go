@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,6 +59,11 @@ func do(ctx context.Context, hc *http.Client, c call, accept ...int) (int, []byt
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
+		// The client's error carries the full URL; its query can hold challenges and tokens.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return 0, nil, fmt.Errorf("%s %s: %w", c.method, c.path, err)
 	}
 	defer resp.Body.Close()

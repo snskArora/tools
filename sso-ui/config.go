@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 )
+
+var appOrigin = regexp.MustCompile(`^https://(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 
 type Link struct {
 	Label string
@@ -22,6 +25,7 @@ type Config struct {
 	HydraAdmin   string
 	HookKey      string
 	Links        []Link
+	AppOrigins   []string
 }
 
 func env(key, def string) string {
@@ -99,5 +103,13 @@ func loadConfig() (Config, error) {
 		errs = append(errs, err)
 	}
 	c.Links = links
+
+	for _, o := range strings.Fields(os.Getenv("SSO_APP_ORIGINS")) {
+		if !appOrigin.MatchString(o) {
+			errs = append(errs, fmt.Errorf("SSO_APP_ORIGINS entry %q must look like https://host or https://*.domain", o))
+			continue
+		}
+		c.AppOrigins = append(c.AppOrigins, o)
+	}
 	return c, errors.Join(errs...)
 }

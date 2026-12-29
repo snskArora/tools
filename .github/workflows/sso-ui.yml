@@ -79,7 +79,7 @@ jobs:
         run: |
           chmod 0755 dist/sso-ui
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${GITHUB_REPOSITORY#*/}/sso-ui"
-          tag="$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
+          tag="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
           docker buildx create --use --driver docker-container --driver-opt image=docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
           docker buildx build --provenance=false --sbom=false --build-arg SOURCE_DATE_EPOCH=0 \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.revision=${GITHUB_SHA}" \

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 //go:embed web/*.html
@@ -91,13 +92,17 @@ func (s *Server) publicPath(path string, query url.Values) string {
 	return u
 }
 
-func secure(next http.Handler) http.Handler {
+// secure sets the response headers of every page. form-action lists the apps as well: after a
+// confirmed sign-out the redirect chain can end on an app's address, and browsers check it.
+func secure(next http.Handler, appOrigins []string) http.Handler {
+	formAction := strings.Join(append([]string{"'self'"}, appOrigins...), " ")
+	csp := "default-src 'none'; style-src 'self'; script-src 'self'; form-action " + formAction + "; frame-ancestors 'none'; base-uri 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
@@ -121,7 +126,7 @@ func (s *Server) publicHandler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusNotFound, page{Title: "Page not found", Message: "There is nothing at this address."})
 	})
-	return secure(http.NewCrossOriginProtection().Handler(mux))
+	return secure(http.NewCrossOriginProtection().Handler(mux), s.cfg.AppOrigins)
 }
 
 func (s *Server) hookHandler() http.Handler {

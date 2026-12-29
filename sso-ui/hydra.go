@@ -101,12 +101,12 @@ func redirectTarget(b []byte, what string) (string, error) {
 // GetConsent returns the consent request. When the challenge was already used, it returns only the URL to continue at.
 func (h *Hydra) GetConsent(ctx context.Context, challenge string) (*ConsentRequest, string, error) {
 	status, b, err := do(ctx, h.hc, call{method: http.MethodGet, base: h.admin, path: "/admin/oauth2/auth/requests/consent", query: challengeQuery("consent_challenge", challenge)},
-		http.StatusOK, http.StatusGone, http.StatusNotFound)
+		http.StatusOK, http.StatusGone, http.StatusNotFound, http.StatusUnauthorized)
 	if err != nil {
 		return nil, "", err
 	}
 	switch status {
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusUnauthorized: // unreadable, or older than Hydra's request lifetime
 		return nil, "", errChallengeUnknown
 	case http.StatusGone:
 		to, err := redirectTarget(b, "used consent request")
@@ -143,12 +143,12 @@ func (h *Hydra) RejectConsent(ctx context.Context, challenge, description string
 
 func (h *Hydra) GetLogout(ctx context.Context, challenge string) (*LogoutRequest, string, error) {
 	status, b, err := do(ctx, h.hc, call{method: http.MethodGet, base: h.admin, path: "/admin/oauth2/auth/requests/logout", query: challengeQuery("logout_challenge", challenge)},
-		http.StatusOK, http.StatusGone, http.StatusNotFound)
+		http.StatusOK, http.StatusGone, http.StatusNotFound, http.StatusUnauthorized)
 	if err != nil {
 		return nil, "", err
 	}
 	switch status {
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusUnauthorized:
 		return nil, "", errChallengeUnknown
 	case http.StatusGone:
 		to, err := redirectTarget(b, "used logout request")

@@ -93,7 +93,7 @@ func app(groups ...string) OAuthClient {
 
 func testServer(t *testing.T, k *fakeKratos, h *fakeHydra) *Server {
 	t.Helper()
-	cfg := Config{PublicURL: "https://auth.example", HookKey: testKey, Links: []Link{{Label: "Home", URL: "https://example.org"}}}
+	cfg := Config{PublicURL: "https://auth.example", HookKey: testKey, Links: []Link{{Label: "Home", URL: "https://example.org"}}, AppOrigins: []string{"https://*.example.org"}}
 	s, err := newServer(cfg, k, h, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +228,72 @@ func TestLogout(t *testing.T) {
 			t.Fatalf("status %d ended %d", w.Code, k.ended)
 		}
 	})
-	t.Run("app initiated goes straight through", func(t *testing.T) {
+	t.Run("plain visit with only a remembered hydra login offers sign-out", func(t *testing.T) {
+		k, h := &fakeKratos{state: sessionNone}, &fakeHydra{}
+		w := get(testServer(t, k, h), "/logout", &http.Cookie{Name: "ory_hydra_session", Value: "v"})
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `method="post"`) {
+			t.Fatalf("status %d body %s", w.Code, w.Body.String())
+		}
+	})
+	t.Run("end of a sign-out hydra had nothing to do for drops its cookie", func(t *testing.T) {
+		k, h := &fakeKratos{state: sessionNone}, &fakeHydra{}
+		w := get(testServer(t, k, h), "/logout", marker, &http.Cookie{Name: "ory_hydra_session", Value: "v"})
+		dropped := map[string]bool{}
+		for _, c := range w.Result().Cookies() {
+			dropped[c.Name] = c.MaxAge < 0
+		}
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "not signed in") || !dropped["ory_hydra_session"] || !dropped[logoutCookie] {
+			t.Fatalf("status %d dropped %v", w.Code, dropped)
+		}
+	})
+	t.Run("own form works in a browser that sends only Origin", func(t *testing.T) {
+		k, h := &fakeKratos{}, &fakeHydra{}
+		s := testServer(t, k, h)
+		w := post(s, url.Values{}, map[string]string{"Origin": "https://auth.example"})
+		if w.Code != 303 || k.ended != 1 {
+			t.Fatalf("status %d ended %d", w.Code, k.ended)
+		}
+		// no-referrer would make browsers send "Origin: null" with this form
+		if p := get(s, "/logout").Header().Get("Referrer-Policy"); p != "same-origin" {
+			t.Fatalf("referrer policy %q", p)
+		}
+	})
+	t.Run("app initiated for the signed-in account goes straight through", func(t *testing.T) {
+		k := &fakeKratos{state: sessionOK, session: &Session{Active: true, Identity: person("x")}}
+		h := &fakeHydra{logout: &LogoutRequest{RPInitiated: true, Subject: "user-1"}}
+		w := get(testServer(t, k, h), "/logout?logout_challenge=l1")
+		if w.Code != 303 || k.ended != 1 || h.loggedOut != "l1" {
+			t.Fatalf("status %d ended %d loggedOut %q", w.Code, k.ended, h.loggedOut)
+		}
+	})
+	t.Run("app initiated with someone else's token asks first", func(t *testing.T) {
+		for _, k := range []*fakeKratos{
+			{state: sessionOK, session: &Session{Active: true, Identity: person("x")}},
+			{state: sessionNeedsSecondFactor},
+		} {
+			h := &fakeHydra{logout: &LogoutRequest{RPInitiated: true, Subject: "user-2"}}
+			w := get(testServer(t, k, h), "/logout?logout_challenge=l1")
+			if w.Code != 200 || k.ended != 0 || h.loggedOut != "" || !strings.Contains(w.Body.String(), `value="l1"`) {
+				t.Fatalf("state %v: status %d ended %d loggedOut %q", k.state, w.Code, k.ended, h.loggedOut)
+			}
+		}
+	})
+	t.Run("app initiated without a subject asks first", func(t *testing.T) {
+		k := &fakeKratos{state: sessionOK, session: &Session{Active: true, Identity: person("x")}}
+		h := &fakeHydra{logout: &LogoutRequest{RPInitiated: true}}
+		w := get(testServer(t, k, h), "/logout?logout_challenge=l1")
+		if w.Code != 200 || k.ended != 0 || h.loggedOut != "" {
+			t.Fatalf("status %d ended %d loggedOut %q", w.Code, k.ended, h.loggedOut)
+		}
+	})
+	t.Run("app initiated while kratos is down does nothing", func(t *testing.T) {
+		k, h := &fakeKratos{whoamiErr: errors.New("boom")}, &fakeHydra{logout: &LogoutRequest{RPInitiated: true, Subject: "user-1"}}
+		w := get(testServer(t, k, h), "/logout?logout_challenge=l1")
+		if w.Code != 502 || k.ended != 0 || h.loggedOut != "" {
+			t.Fatalf("status %d ended %d loggedOut %q", w.Code, k.ended, h.loggedOut)
+		}
+	})
+	t.Run("app initiated without a session here goes straight through", func(t *testing.T) {
 		k, h := &fakeKratos{}, &fakeHydra{logout: &LogoutRequest{RPInitiated: true}}
 		w := get(testServer(t, k, h), "/logout?logout_challenge=l1")
 		if w.Code != 303 || k.ended != 1 || h.loggedOut != "l1" {
@@ -374,6 +439,9 @@ func TestAssets(t *testing.T) {
 		}
 	}
 	w := get(s, "/logout")
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self' https://*.example.org;") {
+		t.Errorf("form-action lacks the app origins: %q", w.Header().Get("Content-Security-Policy"))
+	}
 	if !strings.Contains(w.Body.String(), "data-theme-toggle") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self'") {
 		t.Error("theme toggle or script policy missing")
 	}
