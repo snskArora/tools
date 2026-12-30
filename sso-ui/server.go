@@ -29,6 +29,10 @@ type identityProvider interface {
 	SessionActive(ctx context.Context, sessionID, identityID string) (bool, error)
 	EndSession(ctx context.Context, cookie string) error
 	StillSignedIn(ctx context.Context, cookie string) (bool, error)
+	GetFlow(ctx context.Context, kind, id, cookie string) (*Flow, error)
+	GetFlowError(ctx context.Context, id string) (string, error)
+	OtherSessions(ctx context.Context, cookie string) ([]Session, error)
+	EndOtherSessions(ctx context.Context, cookie string) error
 }
 
 type oauthProvider interface {
@@ -65,6 +69,11 @@ type page struct {
 	Second  *Link
 	Form    *formAction
 	Links   []Link
+
+	Notices  []notice
+	Forms    []formView
+	Sessions []sessionRow
+	Menu     []Link
 }
 
 type formAction struct {
@@ -102,7 +111,7 @@ func (s *Server) publicPath(path string, query url.Values) string {
 // confirmed sign-out the redirect chain can end on an app's address, and browsers check it.
 func secure(next http.Handler, appOrigins []string) http.Handler {
 	formAction := strings.Join(append([]string{"'self'"}, appOrigins...), " ")
-	csp := "default-src 'none'; style-src 'self'; script-src 'self'; form-action " + formAction + "; frame-ancestors 'none'; base-uri 'none'"
+	csp := "default-src 'none'; style-src 'self'; script-src 'self'; img-src data:; form-action " + formAction + "; frame-ancestors 'none'; base-uri 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", csp)
@@ -116,6 +125,14 @@ func secure(next http.Handler, appOrigins []string) http.Handler {
 
 func (s *Server) publicHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.handleHome)
+	mux.HandleFunc("GET /welcome", s.handleHome)
+	mux.HandleFunc("GET /login", s.handleLogin)
+	mux.HandleFunc("GET /settings", s.handleSettings)
+	mux.HandleFunc("GET /recovery", s.handleRecovery)
+	mux.HandleFunc("GET /error", s.handleError)
+	mux.HandleFunc("GET /sessions", s.handleSessions)
+	mux.HandleFunc("POST /sessions", s.handleEndSessions)
 	mux.HandleFunc("GET /consent", s.handleConsent)
 	mux.HandleFunc("GET /logout", s.handleLogoutPage)
 	mux.HandleFunc("POST /logout", s.handleLogoutConfirm)

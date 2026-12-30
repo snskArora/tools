@@ -30,7 +30,21 @@ type fakeKratos struct {
 	gotSession  string
 	endErr      error
 	gotCookies  []string
+	flow        *Flow
+	flowErr     error
+	gotFlow     string
+	stored      string
+	others      []Session
+	othersEnded int
 }
+
+func (f *fakeKratos) GetFlow(_ context.Context, kind, id, _ string) (*Flow, error) {
+	f.gotFlow = kind + ":" + id
+	return f.flow, f.flowErr
+}
+func (f *fakeKratos) GetFlowError(context.Context, string) (string, error)     { return f.stored, nil }
+func (f *fakeKratos) OtherSessions(context.Context, string) ([]Session, error) { return f.others, nil }
+func (f *fakeKratos) EndOtherSessions(context.Context, string) error           { f.othersEnded++; return nil }
 
 func (f *fakeKratos) Whoami(_ context.Context, cookie string) (sessionState, *Session, error) {
 	f.gotCookies = append(f.gotCookies, cookie)
@@ -562,7 +576,7 @@ func TestAssets(t *testing.T) {
 		}
 	}
 	w := get(s, "/logout")
-	if csp := w.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self' https://*.example.org; frame-ancestors 'none'; base-uri 'none'" {
+	if csp := w.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; style-src 'self'; script-src 'self'; img-src data:; form-action 'self' https://*.example.org; frame-ancestors 'none'; base-uri 'none'" {
 		t.Errorf("policy changed: %q", csp)
 	}
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self' https://*.example.org;") {

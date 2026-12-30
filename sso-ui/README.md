@@ -1,13 +1,17 @@
 # sso-ui
 
-The part of the homelab single sign-on that decides whether a signed-in person gets tokens for an app. It sits between [Ory Hydra](https://github.com/ory/hydra) (OAuth2 / OpenID Connect) and [Ory Kratos](https://github.com/ory/kratos) (accounts and sessions). Go, standard library only.
+The pages of the homelab single sign-on, and the part that decides whether a signed-in person gets tokens for an app. It sits between [Ory Hydra](https://github.com/ory/hydra) (OAuth2 / OpenID Connect) and [Ory Kratos](https://github.com/ory/kratos) (accounts and sessions). Go, standard library only.
 
-The login, settings and recovery pages are not here yet; a stock Ory image serves them until this service takes them over.
+Not here yet: sign-up by invite, and choosing or changing email and username.
 
 ## What it does
 
 | Endpoint | Listener | Purpose |
 |---|---|---|
+| `GET /`, `GET /welcome` | public | The signed-in person's start page: their groups, what is still missing, links to the rest. |
+| `GET /login`, `GET /settings` | public | Sign-in (username and password or GitHub, then the code) and account settings (authenticator app, GitHub, password). The forms post straight to Kratos; this service never sees a password. |
+| `GET /sessions`, `POST /sessions` | public | Where the person is signed in, and signing out everywhere else. |
+| `GET /recovery`, `GET /error` | public | How to get a reset link (no email is sent), and Kratos' error page. |
 | `GET /consent` | public | Hydra sends the browser here after login. No page is shown when all is well. |
 | `GET /logout`, `POST /logout` | public | Sign-out for this browser: ends the Kratos session, then lets Hydra end its own. |
 | `GET /sso-ui/style.css`, `GET /sso-ui/theme.js` | public | Stylesheet and the light/dark toggle (same colors and `localStorage` key `theme` as the other sites; the choice is per hostname). |
@@ -61,7 +65,7 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `LOOKUP_CLIENT` | no | Client id of the app that may use the lookup; its `allowed_groups` decide `allowed` |
 | `LOOKUP_KEY_FILE` or `LOOKUP_KEY` | with `LOOKUP_CLIENT` | That app's key, 32 characters or more, different from the token hook key |
 | `SSO_LINKS` | no | Header and footer links: `Home=https://example.org,Notes=https://notes.example.org` |
-| `SSO_APP_ORIGINS` | no | Space-separated origins of the apps (`https://*.example.org`), added to the pages' `form-action` policy so that a confirmed sign-out can redirect back to an app |
+| `SSO_APP_ORIGINS` | no | Space-separated origins of the apps (`https://*.example.org`), added to the pages' `form-action` policy so that a sign-in or confirmed sign-out can redirect to an app. Add `https://github.com` for the GitHub button |
 | `SSO_LISTEN` | no | Public listener, default `:3000` |
 | `SSO_LOOKUP_LISTEN` | no | Lookup listener, default `:3002`. Never route it publicly. |
 | `SSO_HOOK_LISTEN` | no | Internal listener, default `:3001`. Never route it publicly. |

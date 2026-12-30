@@ -34,6 +34,7 @@ type Session struct {
 	Active   bool     `json:"active"`
 	AAL      string   `json:"authenticator_assurance_level"`
 	Identity Identity `json:"identity"`
+	sessionDetails
 }
 
 type sessionState int

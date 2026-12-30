@@ -20,11 +20,27 @@
 </header>
 <main>
 <h1>{{.Title}}</h1>
-<p>{{.Message}}</p>
+{{range .Notices}}<p class="notice{{if .Error}} error{{end}}" role="{{if .Error}}alert{{else}}status{{end}}">{{.Text}}</p>{{end}}
+{{with .Message}}<p>{{.}}</p>{{end}}
+{{range .Forms}}<section{{if .Title}} class="card"{{end}}>
+{{with .Title}}<h2>{{.}}</h2>{{end}}
+{{with .Note}}<p>{{.}}</p>{{end}}
+{{with .Image}}<img class="qr" src="{{.}}" width="256" height="256" alt="QR code for your authenticator app">{{end}}
+{{with .Secret}}<p class="detail">Cannot scan it? Type this key into the app: <code>{{.}}</code></p>{{end}}
+<form method="post" action="{{.Action}}">
+{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+{{range .Fields}}<label>{{.Label}}<input name="{{.Name}}" type="{{.Type}}" value="{{.Value}}"{{with .Autocomplete}} autocomplete="{{.}}"{{end}}{{if .Code}} inputmode="numeric" maxlength="6"{{end}}{{if .Required}} required{{end}}{{if .Disabled}} disabled{{end}}{{if .Focus}} autofocus{{end}} autocapitalize="none" spellcheck="false"></label>
+{{range .Errors}}<p class="notice error" role="alert">{{.}}</p>{{end}}{{end}}
+{{$quiet := .Quiet}}{{range .Buttons}}<button type="submit" name="{{.Name}}" value="{{.Value}}"{{if $quiet}} class="quiet"{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</button>{{range .Errors}}<p class="notice error" role="alert">{{.}}</p>{{end}}{{end}}
+</form>
+</section>
+{{end}}
+{{with .Sessions}}<ul class="list">{{range .}}<li><strong>{{.Browser}}</strong>{{if .Current}} (this browser){{end}}<br><span class="detail">{{with .Address}}{{.}}, {{end}}signed in {{.Since}}</span></li>{{end}}</ul>{{end}}
 {{with .Detail}}<p class="detail">{{.}}</p>{{end}}
 {{with .Form}}<form method="post" action="{{.Path}}">{{with .Challenge}}<input type="hidden" name="logout_challenge" value="{{.}}">{{end}}<button type="submit">{{.Label}}</button></form>{{end}}
 {{with .Action}}<p><a class="button" href="{{.URL}}">{{.Label}}</a></p>{{end}}
 {{with .Second}}<p><a href="{{.URL}}">{{.Label}}</a></p>{{end}}
+{{with .Menu}}<ul class="list">{{range .}}<li><a href="{{.URL}}">{{.Label}}</a></li>{{end}}</ul>{{end}}
 </main>
 <footer>
 <div class="bar"><nav>{{range .Links}}<a href="{{.URL}}">{{.Label}}</a>{{end}}</nav></div>
