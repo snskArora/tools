@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -46,7 +49,8 @@ type Server struct {
 }
 
 func newServer(cfg Config, k identityProvider, h oauthProvider, log *slog.Logger) (*Server, error) {
-	pages, err := template.ParseFS(templateFiles, "web/*.html")
+	version := fmt.Sprintf("%x", sha256.Sum256(append(slices.Clone(styleCSS), themeJS...)))[:12]
+	pages, err := template.New("").Funcs(template.FuncMap{"assets": func() string { return version }}).ParseFS(templateFiles, "web/*.html")
 	if err != nil {
 		return nil, err
 	}

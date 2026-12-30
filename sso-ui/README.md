@@ -21,14 +21,14 @@ Tokens are granted only if all of these hold. Otherwise nothing is granted, and 
 
 1. The browser has a live Kratos session, and it belongs to the same account Hydra is asking about.
 2. The account is active.
-3. The session used a second factor. Someone who has one but did not use it is sent to enter it. Someone who has none gets a page with a link to set it up, then continues to the app.
+3. The session used a second factor, and the account still has one (Kratos keeps calling a session two-factor after TOTP is removed). Someone who has one but did not use it is sent to enter it. Someone who has none gets a page with a link to set it up, then continues to the app.
 4. The account is in at least one group the app allows. An app lists them in its Hydra client metadata as `{"allowed_groups": ["grafana", "admins"]}`. An app with no list admits nobody.
 
 Claims put in the tokens: `groups` always; `email` with the `email` scope; `preferred_username` and `name` with the `profile` scope. Values come from the Kratos identity (`metadata_public.groups`, `traits`).
 
 ### Token hook
 
-On each code exchange and each refresh, the account, the app and the sign-in session are read again. A disabled or deleted account, one that lost its group, or one whose sign-in session has ended (signed out, expired, or ended by the admin) gets no new token, and the claims are rebuilt from the current account. Other grant types pass through unchanged. Hydra must send `Authorization: Bearer <key>`.
+On each code exchange and each refresh, the account, the app and the sign-in session are read again. A disabled or deleted account, one that lost its group or removed its TOTP, or one whose sign-in session has ended (signed out, expired, or ended by the admin) gets no new token, and the claims are rebuilt from the current account. Other grant types pass through unchanged. Hydra must send `Authorization: Bearer <key>`.
 
 ### Lookup
 

@@ -73,6 +73,10 @@ func (s *Server) handleTokenHook(w http.ResponseWriter, r *http.Request) {
 		refuse("account is disabled")
 		return
 	}
+	if !id.HasTOTP() {
+		refuse("two-step verification was removed")
+		return
+	}
 	sessionID, _ := req.Session.Extra[sessionClaim].(string)
 	alive, err := s.kratos.SessionActive(ctx, sessionID, subject)
 	if err != nil {

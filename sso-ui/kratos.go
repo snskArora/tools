@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -20,7 +21,11 @@ type Identity struct {
 	MetadataPublic struct {
 		Groups []string `json:"groups"`
 	} `json:"metadata_public"`
+	Credentials map[string]json.RawMessage `json:"credentials"`
 }
+
+// HasTOTP is only meaningful for an identity from GetIdentity: other answers leave the credentials out.
+func (i Identity) HasTOTP() bool { _, ok := i.Credentials["totp"]; return ok }
 
 func (i Identity) Active() bool { return i.State == "active" }
 

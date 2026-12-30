@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,9 @@ func (f *fakeKratos) FindByUsername(_ context.Context, username string) (*Identi
 func (f *fakeKratos) GetIdentity(_ context.Context, id string) (*Identity, error) {
 	if id != "user-1" {
 		return nil, errors.New("asked for the wrong identity " + id)
+	}
+	if f.identity == nil && f.session != nil {
+		return &f.session.Identity, f.identErr
 	}
 	return f.identity, f.identErr
 }
@@ -101,6 +105,7 @@ func person(groups ...string) Identity {
 	id.ID, id.State = "user-1", "active"
 	id.Traits.Username, id.Traits.Email, id.Traits.Name = "asha", "asha@example.org", "Asha"
 	id.MetadataPublic.Groups = groups
+	id.Credentials = map[string]json.RawMessage{"password": nil, "totp": nil}
 	return id
 }
 
@@ -138,6 +143,8 @@ func TestConsent(t *testing.T) {
 	other.ID = "user-2"
 	disabled := person("grafana")
 	disabled.State = "inactive"
+	noTOTP := person("grafana")
+	delete(noTOTP.Credentials, "totp")
 
 	tests := []struct {
 		name     string
@@ -153,6 +160,10 @@ func TestConsent(t *testing.T) {
 		{name: "no session goes to login", kratos: fakeKratos{state: sessionNone}, hydra: fakeHydra{consent: request()}, status: 303, location: "https://auth.example/self-service/login/browser?return_to=" + url.QueryEscape("https://auth.example/consent?consent_challenge=c1")},
 		{name: "second factor not used goes to step-up", kratos: fakeKratos{state: sessionNeedsSecondFactor}, hydra: fakeHydra{consent: request()}, status: 303, location: "https://auth.example/self-service/login/browser?aal=aal2&return_to=" + url.QueryEscape("https://auth.example/consent?consent_challenge=c1")},
 		{name: "no second factor enrolled shows setup page", kratos: fakeKratos{state: sessionOK, session: sess("aal1", person("grafana"))}, hydra: fakeHydra{consent: request()}, status: 200, body: "Set up two-step verification"},
+		{name: "session without a level is not enough", kratos: fakeKratos{state: sessionOK, session: sess("", person("grafana"))}, hydra: fakeHydra{consent: request()}, status: 200, body: "Set up two-step verification"},
+		{name: "unknown level is not enough", kratos: fakeKratos{state: sessionOK, session: sess("aal0", person("grafana"))}, hydra: fakeHydra{consent: request()}, status: 200, body: "Set up two-step verification"},
+		{name: "second factor removed after sign-in", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person("grafana")), identity: &noTOTP}, hydra: fakeHydra{consent: request()}, status: 200, body: "Set up two-step verification"},
+		{name: "account cannot be read grants nothing", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person("grafana")), identErr: errors.New("boom")}, hydra: fakeHydra{consent: request()}, status: 502},
 		{name: "wrong group denied", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person("airflow"))}, hydra: fakeHydra{consent: request()}, status: 403, body: "consent_verifier=denied", rejected: true},
 		{name: "no groups denied", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person())}, hydra: fakeHydra{consent: request()}, status: 403, rejected: true},
 		{name: "app without allowed groups denies everyone", kratos: fakeKratos{state: sessionOK, session: sess("aal2", person("admins"))}, hydra: fakeHydra{consent: &ConsentRequest{Challenge: "c1", Subject: "user-1", Client: OAuthClient{ID: "x"}}}, status: 403, rejected: true},
@@ -496,6 +507,22 @@ func TestTokenHook(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTokenHookNeedsTOTP(t *testing.T) {
+	removed, grafana := person("grafana"), app("grafana")
+	delete(removed.Credentials, "totp")
+	body := `{"session":{"id_token":{"subject":"user-1"},"extra":{"sso_session":"s"}},"request":{"client_id":"grafana","grant_types":["refresh_token"]}}`
+	if w := hook(testServer(t, &fakeKratos{identity: &removed}, &fakeHydra{client: &grafana}), testKey, body); w.Code != 403 {
+		t.Errorf("status %d", w.Code)
+	}
+}
+
+func TestAssetsAreVersioned(t *testing.T) {
+	body := get(testServer(t, &fakeKratos{}, &fakeHydra{}), "/nothing-here").Body.String()
+	if !regexp.MustCompile(`style\.css\?v=[0-9a-f]{12}"`).MatchString(body) || !regexp.MustCompile(`theme\.js\?v=[0-9a-f]{12}"`).MatchString(body) {
+		t.Error("asset addresses without a version")
 	}
 }
 

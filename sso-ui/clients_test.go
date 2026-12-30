@@ -63,6 +63,9 @@ func TestEndSession(t *testing.T) {
 	var calls []string
 	base, hc := upstream(t, func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.URL.RequestURI())
+		if r.Header.Get("Cookie") != "c=1" {
+			t.Errorf("%s without the browser's cookie", r.URL.Path)
+		}
 		switch r.URL.Path {
 		case "/self-service/logout/browser":
 			w.Write([]byte(`{"logout_token":"tok","logout_url":"x"}`))
@@ -142,6 +145,9 @@ func TestAllowedGroupsBadMetadata(t *testing.T) {
 
 func TestSessionActive(t *testing.T) {
 	base, hc := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("expand") != "identity" {
+			t.Errorf("%s does not ask for the identity", r.URL)
+		}
 		switch r.URL.Path {
 		case "/admin/sessions/live":
 			w.Write([]byte(`{"id":"live","active":true,"identity":{"id":"u"}}`))

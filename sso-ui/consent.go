@@ -62,7 +62,16 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		deny("account is disabled", "Account disabled", "This account is disabled. Ask the administrator if you think this is a mistake.")
 		return
 	}
-	if session.AAL != "aal2" {
+	secondFactor := session.AAL == "aal2"
+	if secondFactor {
+		account, err := s.kratos.GetIdentity(ctx, id.ID)
+		if err != nil {
+			s.problem(w, r, "get identity", err)
+			return
+		}
+		secondFactor = account.HasTOTP()
+	}
+	if !secondFactor {
 		s.log.Info("consent paused, no second factor", "client", cr.Client.ID, "subject", cr.Subject)
 		s.render(w, http.StatusOK, page{
 			Title:   "Set up two-step verification",
