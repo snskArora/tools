@@ -37,3 +37,4 @@ code { overflow-wrap: anywhere; color: var(--text); }
 .list li { padding: .75rem 0; border-top: 1px solid var(--border); }
 form { margin: 0 0 1rem; }
 section form { margin: 0; }
+.copy { padding: .9rem 1rem; border: 1px dashed var(--accent); border-radius: .5rem; user-select: all; }

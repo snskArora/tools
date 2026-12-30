@@ -2,7 +2,7 @@
 
 The pages of the homelab single sign-on, and the part that decides whether a signed-in person gets tokens for an app. It sits between [Ory Hydra](https://github.com/ory/hydra) (OAuth2 / OpenID Connect) and [Ory Kratos](https://github.com/ory/kratos) (accounts and sessions). Go, standard library only.
 
-Not here yet: sign-up by invite, and choosing or changing email and username.
+Accounts are created by invite only.
 
 ## What it does
 
@@ -11,6 +11,9 @@ Not here yet: sign-up by invite, and choosing or changing email and username.
 | `GET /`, `GET /welcome` | public | The signed-in person's start page: their groups, what is still missing, links to the rest. |
 | `GET /login`, `GET /settings` | public | Sign-in (username and password or GitHub, then the code) and account settings (authenticator app, GitHub, password). The forms post straight to Kratos; this service never sees a password. |
 | `GET /sessions`, `POST /sessions` | public | Where the person is signed in, and signing out everywhere else. |
+| `GET /signup`, `POST /signup` | public | Creating an account from an invite link. |
+| `GET /invites`, `POST /invites`, `POST /invites/cancel` | public | Making and cancelling invite links. Permission `iam.new_user.invite`; until permissions have a mapping, the group `admins` holds it. |
+| `/account`, `/account/...` | public | Changing the username or email, and choosing a verified email from GitHub. |
 | `GET /recovery`, `GET /error` | public | How to get a reset link (no email is sent), and Kratos' error page. |
 | `GET /consent` | public | Hydra sends the browser here after login. No page is shown when all is well. |
 | `GET /logout`, `POST /logout` | public | Sign-out for this browser: ends the Kratos session, then lets Hydra end its own. |
@@ -18,6 +21,17 @@ Not here yet: sign-up by invite, and choosing or changing email and username.
 | `GET /healthz` | public | Liveness. |
 | `POST /hooks/token` | internal | Called by Hydra every time it issues tokens. |
 | `GET /lookup` | lookup | Asked by one app about one person. |
+
+### Accounts and invites
+
+- **Invite:** an inactive placeholder account in Kratos (`invite-<random>`), with the hash of the link's secret, valid for 24 hours. The link creates one account. It keeps working until that account has two-step verification, so that a closed browser does not lock the person out; from then on it is spent. Expired invites are deleted when the next one is made.
+- **Sign-up:** username and email here, then a one-time Kratos link to the settings page for password and authenticator app. This service never sees the password.
+- **Refused usernames:** `admin`, `root`, anything starting with `sunny` or `invite-`, and taken ones.
+- **Verified email:** `metadata_public.email_verified` holds the address that was verified, through GitHub (scope `user:email`). Without the marker the account was made by the administrator, who vouches for the address. An app that asks for the `email` scope opens only with a verified one, and no token carries an unverified one.
+- **GitHub and the account must have the same email.** After linking, the person picks one of GitHub's verified addresses. Leaving without picking unlinks GitHub at the next visit to the start page or an app. An address that another account already has verified is refused.
+- **Changing the email** unlinks GitHub and makes it unverified. **Changing the username** removes all groups.
+- `/account` and `/invites` need a code and a sign-in from the last 15 minutes.
+- Checks and changes on accounts are one step only inside one process: run a single replica.
 
 ### Consent rules
 
@@ -66,11 +80,12 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `LOOKUP_KEY_FILE` or `LOOKUP_KEY` | with `LOOKUP_CLIENT` | That app's key, 32 characters or more, different from the token hook key |
 | `SSO_LINKS` | no | Header and footer links: `Home=https://example.org,Notes=https://notes.example.org` |
 | `SSO_APP_ORIGINS` | no | Space-separated origins of the apps (`https://*.example.org`), added to the pages' `form-action` policy so that a sign-in or confirmed sign-out can redirect to an app. Add `https://github.com` for the GitHub button |
+| `GITHUB_API_URL` | no | Default `https://api.github.com` |
 | `SSO_LISTEN` | no | Public listener, default `:3000` |
 | `SSO_LOOKUP_LISTEN` | no | Lookup listener, default `:3002`. Never route it publicly. |
 | `SSO_HOOK_LISTEN` | no | Internal listener, default `:3001`. Never route it publicly. |
 
-The service keeps no state and stores nothing.
+The service keeps no state of its own; accounts and invites live in Kratos.
 
 ## Build and test
 

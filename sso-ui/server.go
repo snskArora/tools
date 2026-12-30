@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 )
 
 //go:embed web/*.html
@@ -33,6 +34,13 @@ type identityProvider interface {
 	GetFlowError(ctx context.Context, id string) (string, error)
 	OtherSessions(ctx context.Context, cookie string) ([]Session, error)
 	EndOtherSessions(ctx context.Context, cookie string) error
+	PatchIdentity(ctx context.Context, id string, ops ...patchOp) error
+	CreateIdentity(ctx context.Context, body any) (string, error)
+	DeleteIdentity(ctx context.Context, id string) error
+	ListIdentities(ctx context.Context) ([]Identity, error)
+	SignInLink(ctx context.Context, id string) (string, error)
+	UnlinkGitHub(ctx context.Context, id, github string) error
+	GitHubToken(ctx context.Context, id string) (string, error)
 }
 
 type oauthProvider interface {
@@ -44,12 +52,19 @@ type oauthProvider interface {
 	GetClient(ctx context.Context, id string) (*OAuthClient, error)
 }
 
+type emailSource interface {
+	VerifiedEmails(ctx context.Context, token string) ([]string, error)
+}
+
 type Server struct {
-	cfg    Config
-	kratos identityProvider
-	hydra  oauthProvider
-	pages  *template.Template
-	log    *slog.Logger
+	github emailSource
+	// accounts makes "check, then change" on accounts one step. It is enough because one copy of this service runs.
+	accounts sync.Mutex
+	cfg      Config
+	kratos   identityProvider
+	hydra    oauthProvider
+	pages    *template.Template
+	log      *slog.Logger
 }
 
 func newServer(cfg Config, k identityProvider, h oauthProvider, log *slog.Logger) (*Server, error) {
@@ -74,6 +89,7 @@ type page struct {
 	Forms    []formView
 	Sessions []sessionRow
 	Menu     []Link
+	Secret   string
 }
 
 type formAction struct {
@@ -133,6 +149,17 @@ func (s *Server) publicHandler() http.Handler {
 	mux.HandleFunc("GET /error", s.handleError)
 	mux.HandleFunc("GET /sessions", s.handleSessions)
 	mux.HandleFunc("POST /sessions", s.handleEndSessions)
+	mux.HandleFunc("GET /signup", s.handleSignup)
+	mux.HandleFunc("POST /signup", s.handleSignupSubmit)
+	mux.HandleFunc("GET /invites", s.handleInvites)
+	mux.HandleFunc("POST /invites", s.handleCreateInvite)
+	mux.HandleFunc("POST /invites/cancel", s.handleCancelInvite)
+	mux.HandleFunc("GET /account", s.handleAccount)
+	mux.HandleFunc("POST /account/username", s.handleUsername)
+	mux.HandleFunc("GET /account/email", s.handleChooseEmail)
+	mux.HandleFunc("POST /account/email", s.handleEmail)
+	mux.HandleFunc("POST /account/email/github", s.handleEmailFromGitHub)
+	mux.HandleFunc("POST /account/unlink", s.handleUnlink)
 	mux.HandleFunc("GET /consent", s.handleConsent)
 	mux.HandleFunc("GET /logout", s.handleLogoutPage)
 	mux.HandleFunc("POST /logout", s.handleLogoutConfirm)

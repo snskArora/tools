@@ -21,6 +21,7 @@
 <main>
 <h1>{{.Title}}</h1>
 {{range .Notices}}<p class="notice{{if .Error}} error{{end}}" role="{{if .Error}}alert{{else}}status{{end}}">{{.Text}}</p>{{end}}
+{{with .Secret}}<p class="copy"><code>{{.}}</code></p>{{end}}
 {{with .Message}}<p>{{.}}</p>{{end}}
 {{range .Forms}}<section{{if .Title}} class="card"{{end}}>
 {{with .Title}}<h2>{{.}}</h2>{{end}}
@@ -31,7 +32,7 @@
 {{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 {{range .Fields}}<label>{{.Label}}<input name="{{.Name}}" type="{{.Type}}" value="{{.Value}}"{{with .Autocomplete}} autocomplete="{{.}}"{{end}}{{if .Code}} inputmode="numeric" maxlength="6"{{end}}{{if .Required}} required{{end}}{{if .Disabled}} disabled{{end}}{{if .Focus}} autofocus{{end}} autocapitalize="none" spellcheck="false"></label>
 {{range .Errors}}<p class="notice error" role="alert">{{.}}</p>{{end}}{{end}}
-{{$quiet := .Quiet}}{{range .Buttons}}<button type="submit" name="{{.Name}}" value="{{.Value}}"{{if $quiet}} class="quiet"{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</button>{{range .Errors}}<p class="notice error" role="alert">{{.}}</p>{{end}}{{end}}
+{{$quiet := .Quiet}}{{range .Buttons}}<button type="submit"{{if .Name}} name="{{.Name}}" value="{{.Value}}"{{end}}{{if $quiet}} class="quiet"{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</button>{{range .Errors}}<p class="notice error" role="alert">{{.}}</p>{{end}}{{end}}
 </form>
 </section>
 {{end}}

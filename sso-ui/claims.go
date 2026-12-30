@@ -15,7 +15,7 @@ func claimsFor(id Identity, scopes []string, sessionID string) TokenClaims {
 	}
 	build := func() map[string]any {
 		m := map[string]any{"groups": groups}
-		if slices.Contains(scopes, "email") && id.Traits.Email != "" {
+		if slices.Contains(scopes, "email") && id.EmailVerified() {
 			m["email"] = id.Traits.Email
 		}
 		if slices.Contains(scopes, "profile") {

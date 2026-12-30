@@ -1,2 +1,3 @@
 *
 !dist/sso-ui
+!dist/ca-certificates.crt

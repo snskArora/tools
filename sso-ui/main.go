@@ -37,6 +37,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	srv.github = &GitHub{base: cfg.GitHubAPI, hc: hc}
 	servers := []*http.Server{newHTTPServer(cfg.Listen, srv.publicHandler()), newHTTPServer(cfg.HookListen, srv.hookHandler())}
 	if cfg.LookupClient != "" {
 		servers = append(servers, newHTTPServer(cfg.LookupListen, srv.lookupHandler()))

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 )
 
 func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +71,7 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		secondFactor = account.HasTOTP()
+		id = *account
 	}
 	if !secondFactor {
 		s.log.Info("consent paused, no second factor", "client", cr.Client.ID, "subject", cr.Subject)
@@ -83,6 +85,20 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	if !permitted(id.MetadataPublic.Groups, cr.Client.AllowedGroups()) {
 		deny("not in a group this app allows", "No access to "+app, "Your account is not allowed to use "+app+". Ask the administrator for access.")
+		return
+	}
+
+	if _, err := s.dropPending(ctx, &id); err != nil {
+		s.log.Error("unlink pending github", "err", err, "subject", id.ID)
+	}
+	if slices.Contains(cr.RequestedScope, "email") && !id.EmailVerified() {
+		s.log.Info("consent paused, email not verified", "client", cr.Client.ID, "subject", cr.Subject)
+		s.render(w, http.StatusOK, page{
+			Title:   "Verify your email first",
+			Message: app + " needs a verified email address. Link GitHub and choose one of its addresses, then continue.",
+			Action:  &Link{Label: "Verify your email", URL: "/account"},
+			Second:  &Link{Label: "I have verified it, continue", URL: self},
+		})
 		return
 	}
 

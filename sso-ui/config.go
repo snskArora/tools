@@ -24,6 +24,7 @@ type Config struct {
 	KratosAdmin  string
 	HydraAdmin   string
 	HookKey      string
+	GitHubAPI    string
 	LookupListen string
 	LookupKey    string
 	LookupClient string
@@ -89,6 +90,8 @@ func loadConfig() (Config, error) {
 	set(&c.KratosPublic, "KRATOS_PUBLIC_URL", false)
 	set(&c.KratosAdmin, "KRATOS_ADMIN_URL", false)
 	set(&c.HydraAdmin, "HYDRA_ADMIN_URL", false)
+
+	c.GitHubAPI = env("GITHUB_API_URL", "https://api.github.com")
 
 	readKey := func(name string) string {
 		path := os.Getenv(name + "_FILE")

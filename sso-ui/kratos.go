@@ -19,13 +19,20 @@ type Identity struct {
 		Name     string `json:"name"`
 	} `json:"traits"`
 	MetadataPublic struct {
-		Groups []string `json:"groups"`
+		Groups        []string `json:"groups"`
+		EmailVerified *string  `json:"email_verified"`
 	} `json:"metadata_public"`
-	Credentials map[string]json.RawMessage `json:"credentials"`
+	MetadataAdmin adminData                  `json:"metadata_admin"`
+	Credentials   map[string]json.RawMessage `json:"credentials"`
 }
 
 // HasTOTP is only meaningful for an identity from GetIdentity: other answers leave the credentials out.
 func (i Identity) HasTOTP() bool { _, ok := i.Credentials["totp"]; return ok }
+
+type adminData struct {
+	Invite    *Invite `json:"invite,omitempty"`
+	EmailFrom string  `json:"email_from,omitempty"`
+}
 
 func (i Identity) Active() bool { return i.State == "active" }
 

@@ -153,6 +153,7 @@ var plainText = map[int64]string{
 	1010003: "Please confirm that it is you.",
 	1010004: "Enter the code from your authenticator app.",
 	1050001: "Your changes have been saved.",
+	1060001: "You are signed in. Set a password and an authenticator app below; the password first, within 15 minutes.",
 	1010022: "Sign in",
 	1010009: "Continue",
 	1050004: "Remove authenticator app",
@@ -318,7 +319,23 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if f == nil {
 		return
 	}
-	p := page{Title: "Account settings", Notices: notices(f), Second: &Link{Label: "Back to your account", URL: "/"}}
+	p := page{Title: "Account settings", Notices: notices(f), Second: backHome}
+	if form := f.form("oidc"); form != nil && slices.ContainsFunc(form.Buttons, func(b field) bool { return b.Name == "unlink" }) {
+		session := s.signedIn(w, r, "/settings")
+		if session == nil {
+			return
+		}
+		id, err := s.kratos.GetIdentity(r.Context(), session.Identity.ID)
+		if err != nil {
+			s.problem(w, r, "get identity", err)
+			return
+		}
+		// GitHub was just linked: which email? The question needs the authenticator app first.
+		if id.GitHubPending() && id.HasTOTP() && session.AAL == "aal2" {
+			http.Redirect(w, r, s.publicPath("/account/email", nil), http.StatusSeeOther)
+			return
+		}
+	}
 	if form := f.form("totp"); form != nil {
 		form.Title = "Two-step verification"
 		if form.Image != "" {
@@ -326,6 +343,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		} else {
 			form.Note = "Your authenticator app is set up. Without it no app here opens, until you set up a new one."
 			form.Quiet = true
+			p.Second = nil
+			p.Action = &Link{Label: "Continue to your account", URL: "/"}
 		}
 		p.Forms = append(p.Forms, *form)
 	}
@@ -402,17 +421,45 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	if session == nil {
 		return
 	}
-	id := session.Identity
-	p := page{Title: "Hello, " + id.Traits.Username, Menu: []Link{{"Account settings", "/settings"}, {"Where you are signed in", "/sessions"}, {"Sign out", "/logout"}}}
-	switch {
-	case session.AAL != "aal2":
+	id, err := s.kratos.GetIdentity(r.Context(), session.Identity.ID)
+	if err != nil {
+		s.problem(w, r, "get identity", err)
+		return
+	}
+	p := page{Title: "Hello, " + id.Traits.Username, Menu: []Link{{"Account settings", "/settings"}, {"Username and email", "/account"}, {"Where you are signed in", "/sessions"}}}
+	if can(*id, permInvite) {
+		p.Menu = append(p.Menu, Link{"Invite someone", "/invites"})
+	}
+	p.Menu = append(p.Menu, Link{"Sign out", "/logout"})
+	if session.AAL != "aal2" || !id.HasTOTP() {
 		p.Message = "One step is left: set up an authenticator app. Every app here needs a code from it."
 		p.Action = &Link{Label: "Set it up", URL: "/settings"}
-	case len(id.MetadataPublic.Groups) == 0:
-		p.Message = "You have no roles yet, so nothing protected is open to you. Ask the administrator for access."
-	default:
+		s.render(w, http.StatusOK, p)
+		return
+	}
+	if id.MetadataAdmin.Invite != nil {
+		id.MetadataAdmin.Invite = nil
+		if err := s.kratos.PatchIdentity(r.Context(), id.ID, patchOp{Op: "add", Path: "/metadata_admin", Value: id.MetadataAdmin}); err != nil {
+			s.log.Error("clear used invite", "err", err, "subject", id.ID)
+		}
+	}
+	switch dropped, err := s.dropPending(r.Context(), id); {
+	case errors.Is(err, errLastFactor):
+		p.Notices = append(p.Notices, notice{Text: "GitHub is linked, but no email was chosen from it yet, and you have no password. Choose an email, or set a password.", Error: true})
+	case err != nil:
+		s.log.Error("unlink pending github", "err", err, "subject", id.ID)
+	case dropped:
+		p.Notices = append(p.Notices, notice{Text: "GitHub was unlinked, because no email was chosen from it. You can link it again in account settings."})
+	}
+	if len(id.MetadataPublic.Groups) == 0 {
+		p.Message = "You have no roles yet, so nothing protected is visible to you. Ask the administrator for access."
+	} else {
 		p.Message = "You are signed in. Open an app from the links at the top."
 		p.Detail = "Your groups: " + strings.Join(id.MetadataPublic.Groups, ", ")
+	}
+	if !id.EmailVerified() {
+		p.Notices = append(p.Notices, notice{Text: "Your email is not verified yet. Link GitHub to verify it; apps that need your email stay closed until then."})
+		p.Action = &Link{Label: "Verify your email", URL: "/account"}
 	}
 	s.render(w, http.StatusOK, p)
 }

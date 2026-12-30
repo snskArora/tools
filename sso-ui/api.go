@@ -29,6 +29,7 @@ type call struct {
 	path   string
 	query  url.Values
 	cookie string
+	bearer string
 	body   any
 }
 
@@ -53,6 +54,9 @@ func do(ctx context.Context, hc *http.Client, c call, accept ...int) (int, []byt
 	req.Header.Set("Accept", "application/json")
 	if c.body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
 	}
 	if c.cookie != "" {
 		req.Header.Set("Cookie", c.cookie)

@@ -36,12 +36,50 @@ type fakeKratos struct {
 	stored      string
 	others      []Session
 	othersEnded int
+	changes     []change
+	created     any
+	list        []Identity
+	patchErr    error
+	unlinkErr   error
+}
+
+type change struct {
+	what string
+	ops  []patchOp
 }
 
 func (f *fakeKratos) GetFlow(_ context.Context, kind, id, _ string) (*Flow, error) {
 	f.gotFlow = kind + ":" + id
 	return f.flow, f.flowErr
 }
+func (f *fakeKratos) PatchIdentity(_ context.Context, id string, ops ...patchOp) error {
+	f.changes = append(f.changes, change{"patch " + id, ops})
+	for _, op := range ops {
+		if op.Op != "add" && op.Op != "replace" && op.Op != "remove" {
+			return errors.New("kratos has no patch operation " + op.Op)
+		}
+	}
+	return f.patchErr
+}
+func (f *fakeKratos) CreateIdentity(_ context.Context, body any) (string, error) {
+	f.changes = append(f.changes, change{what: "create"})
+	f.created = body
+	return testFlow, nil
+}
+func (f *fakeKratos) DeleteIdentity(_ context.Context, id string) error {
+	f.changes = append(f.changes, change{what: "delete " + id})
+	return nil
+}
+func (f *fakeKratos) ListIdentities(context.Context) ([]Identity, error) { return f.list, nil }
+func (f *fakeKratos) SignInLink(_ context.Context, id string) (string, error) {
+	f.changes = append(f.changes, change{what: "link " + id})
+	return "https://auth.example/self-service/recovery?token=t", nil
+}
+func (f *fakeKratos) UnlinkGitHub(_ context.Context, id, github string) error {
+	f.changes = append(f.changes, change{what: "unlink " + id + " " + github})
+	return f.unlinkErr
+}
+func (f *fakeKratos) GitHubToken(context.Context, string) (string, error)      { return "gh-token", nil }
 func (f *fakeKratos) GetFlowError(context.Context, string) (string, error)     { return f.stored, nil }
 func (f *fakeKratos) OtherSessions(context.Context, string) ([]Session, error) { return f.others, nil }
 func (f *fakeKratos) EndOtherSessions(context.Context, string) error           { f.othersEnded++; return nil }
@@ -60,6 +98,9 @@ func (f *fakeKratos) FindByUsername(_ context.Context, username string) (*Identi
 	return f.identity, f.identErr
 }
 func (f *fakeKratos) GetIdentity(_ context.Context, id string) (*Identity, error) {
+	if f.identity != nil && f.identity.ID == id {
+		return f.identity, f.identErr
+	}
 	if id != "user-1" {
 		return nil, errors.New("asked for the wrong identity " + id)
 	}
