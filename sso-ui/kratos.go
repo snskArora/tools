@@ -99,6 +99,35 @@ func (k *Kratos) GetIdentity(ctx context.Context, id string) (*Identity, error) 
 	return &i, nil
 }
 
+// StillSignedIn double-checks a "no session" answer for a browser that sends a session cookie:
+// whoami says 401 when Kratos cannot read its database too, the logout endpoint does not.
+func (k *Kratos) StillSignedIn(ctx context.Context, cookie string) (bool, error) {
+	status, _, err := do(ctx, k.hc, call{method: http.MethodGet, base: k.public, path: "/self-service/logout/browser", cookie: cookie}, http.StatusOK, http.StatusUnauthorized)
+	return status == http.StatusOK && err == nil, err
+}
+
+// FindByUsername looks for the person with exactly this username. Kratos matches any credential
+// identifier, so the username itself is compared again.
+func (k *Kratos) FindByUsername(ctx context.Context, username string) (*Identity, error) {
+	_, b, err := do(ctx, k.hc, call{method: http.MethodGet, base: k.admin, path: "/admin/identities", query: url.Values{"credentials_identifier": {username}}}, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var found []Identity
+	if err := decode(b, &found, "identities"); err != nil {
+		return nil, err
+	}
+	if found == nil {
+		return nil, errors.New("identities: no list in the answer")
+	}
+	for _, i := range found {
+		if i.Traits.Username == username && i.ID != "" {
+			return &i, nil
+		}
+	}
+	return nil, errIdentityUnknown
+}
+
 // EndSession ends the Kratos session behind the browser's cookie. No session is not an error.
 func (k *Kratos) EndSession(ctx context.Context, cookie string) error {
 	if cookie == "" {

@@ -13,6 +13,7 @@ The login, settings and recovery pages are not here yet; a stock Ory image serve
 | `GET /sso-ui/style.css`, `GET /sso-ui/theme.js` | public | Stylesheet and the light/dark toggle (same colors and `localStorage` key `theme` as the other sites; the choice is per hostname). |
 | `GET /healthz` | public | Liveness. |
 | `POST /hooks/token` | internal | Called by Hydra every time it issues tokens. |
+| `GET /lookup` | lookup | Asked by one app about one person. |
 
 ### Consent rules
 
@@ -29,6 +30,19 @@ Claims put in the tokens: `groups` always; `email` with the `email` scope; `pref
 
 On each code exchange and each refresh, the account, the app and the sign-in session are read again. A disabled or deleted account, one that lost its group, or one whose sign-in session has ended (signed out, expired, or ended by the admin) gets no new token, and the claims are rebuilt from the current account. Other grant types pass through unchanged. Hydra must send `Authorization: Bearer <key>`.
 
+### Lookup
+
+`GET /lookup?username=<name>` or `GET /lookup?sub=<id>` on its own listener tells one app about one person, also someone who never signed in to it. It needs `Authorization: Bearer <lookup key>` and exists only when `LOOKUP_CLIENT` is set.
+
+| Answer | Meaning |
+|---|---|
+| `200` `{"sub","username","active","allowed"}` | `allowed`: active, and in a group that the app's client allows |
+| `404` | Kratos answered that there is no such person |
+| `400`, `401` | Not exactly one valid username or id; wrong key |
+| `502` | Kratos or Hydra did not give a clear answer, or the app is not registered. Never read it as "not found" or "active" |
+
+It never returns the email and cannot list people.
+
 ### Sign-out
 
 `/logout` ends the Kratos session of this browser, then has Hydra end its own session. Hydra notifies only apps that registered a logout address; the others follow at their next token refresh. A sign-out goes straight through in two cases only: the person just confirmed it on this page, or an app started it with the ID token of the account this browser is signed in as (or the browser is not signed in at all). Every other request shows a confirmation button first: a bare link, a link from another site, or an ID token that belongs to someone else. The form is protected by Go's cross-origin check (`Sec-Fetch-Site` / `Origin`).
@@ -44,9 +58,12 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `KRATOS_ADMIN_URL` | yes | Kratos admin API, in-cluster |
 | `HYDRA_ADMIN_URL` | yes | Hydra admin API, in-cluster |
 | `TOKEN_HOOK_KEY_FILE` or `TOKEN_HOOK_KEY` | yes | Shared key for the token hook, 32 characters or more |
+| `LOOKUP_CLIENT` | no | Client id of the app that may use the lookup; its `allowed_groups` decide `allowed` |
+| `LOOKUP_KEY_FILE` or `LOOKUP_KEY` | with `LOOKUP_CLIENT` | That app's key, 32 characters or more, different from the token hook key |
 | `SSO_LINKS` | no | Header and footer links: `Home=https://example.org,Notes=https://notes.example.org` |
 | `SSO_APP_ORIGINS` | no | Space-separated origins of the apps (`https://*.example.org`), added to the pages' `form-action` policy so that a confirmed sign-out can redirect back to an app |
 | `SSO_LISTEN` | no | Public listener, default `:3000` |
+| `SSO_LOOKUP_LISTEN` | no | Lookup listener, default `:3002`. Never route it publicly. |
 | `SSO_HOOK_LISTEN` | no | Internal listener, default `:3001`. Never route it publicly. |
 
 The service keeps no state and stores nothing.
@@ -60,7 +77,7 @@ make build
 
 ## Image
 
-Every push to `main` that changes this folder (Markdown files aside) or the workflow itself runs [the workflow](../.github/workflows/sso-ui.yml): tests, a static binary, an image `FROM scratch` pushed to `ghcr.io/snskarora/tools/sso-ui:<commit time, UTC yyyymmddHHMMSS>-<short sha>` (the commit's time, not the build's, so re-running an old build cannot produce a newer tag), and a keyless cosign signature tied to that workflow. Verify one:
+Every push to `main` that changes this folder (Markdown files aside) or the workflow itself runs [the workflow](../.github/workflows/sso-ui.yml): tests, a static binary, an image `FROM scratch` pushed to `ghcr.io/snskarora/tools/sso-ui:<commit time, UTC yyyymmddHHMMSS>-<short sha>` (the commit's time, not the build's, so re-running an old build cannot produce a newer tag), and a keyless cosign signature tied to that workflow. The registry keeps the newest 5 images. Verify one:
 
 ```
 cosign verify ghcr.io/snskarora/tools/sso-ui:<tag> \

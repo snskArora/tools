@@ -24,6 +24,9 @@ type Config struct {
 	KratosAdmin  string
 	HydraAdmin   string
 	HookKey      string
+	LookupListen string
+	LookupKey    string
+	LookupClient string
 	Links        []Link
 	AppOrigins   []string
 }
@@ -69,8 +72,10 @@ func parseLinks(raw string) ([]Link, error) {
 
 func loadConfig() (Config, error) {
 	c := Config{
-		Listen:     env("SSO_LISTEN", ":3000"),
-		HookListen: env("SSO_HOOK_LISTEN", ":3001"),
+		Listen:       env("SSO_LISTEN", ":3000"),
+		HookListen:   env("SSO_HOOK_LISTEN", ":3001"),
+		LookupListen: env("SSO_LOOKUP_LISTEN", ":3002"),
+		LookupClient: os.Getenv("LOOKUP_CLIENT"),
 	}
 	var errs []error
 	set := func(dst *string, key string, https bool) {
@@ -85,17 +90,27 @@ func loadConfig() (Config, error) {
 	set(&c.KratosAdmin, "KRATOS_ADMIN_URL", false)
 	set(&c.HydraAdmin, "HYDRA_ADMIN_URL", false)
 
-	if path := os.Getenv("TOKEN_HOOK_KEY_FILE"); path != "" {
+	readKey := func(name string) string {
+		path := os.Getenv(name + "_FILE")
+		if path == "" {
+			return os.Getenv(name)
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("TOKEN_HOOK_KEY_FILE: %w", err))
+			errs = append(errs, fmt.Errorf("%s_FILE: %w", name, err))
 		}
-		c.HookKey = strings.TrimSpace(string(b))
-	} else {
-		c.HookKey = os.Getenv("TOKEN_HOOK_KEY")
+		return strings.TrimSpace(string(b))
 	}
+	c.HookKey = readKey("TOKEN_HOOK_KEY")
 	if len(c.HookKey) < 32 {
 		errs = append(errs, errors.New("the token hook key (TOKEN_HOOK_KEY_FILE or TOKEN_HOOK_KEY) must be at least 32 characters"))
+	}
+
+	if c.LookupClient != "" {
+		c.LookupKey = readKey("LOOKUP_KEY")
+		if len(c.LookupKey) < 32 || c.LookupKey == c.HookKey {
+			errs = append(errs, errors.New("LOOKUP_CLIENT needs its own key (LOOKUP_KEY_FILE or LOOKUP_KEY) of at least 32 characters"))
+		}
 	}
 
 	links, err := parseLinks(os.Getenv("SSO_LINKS"))

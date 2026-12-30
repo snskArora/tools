@@ -12,6 +12,9 @@ type tokenHookRequest struct {
 	Session struct {
 		IDToken struct {
 			Subject string `json:"subject"`
+			Claims  struct {
+				Extra map[string]any `json:"ext"`
+			} `json:"id_token_claims"`
 		} `json:"id_token"`
 		Extra map[string]any `json:"extra"`
 	} `json:"session"`
@@ -96,5 +99,10 @@ func (s *Server) handleTokenHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tokenHookResponse{Session: claimsFor(*id, req.Request.GrantedScopes, sessionID)})
+	out := claimsFor(*id, req.Request.GrantedScopes, sessionID)
+	// The answer replaces all of Hydra's own extra claims. Without sid, an app cannot sign the person out.
+	if sid, _ := req.Session.IDToken.Claims.Extra["sid"].(string); sid != "" {
+		out.IDToken["sid"] = sid
+	}
+	json.NewEncoder(w).Encode(tokenHookResponse{Session: out})
 }

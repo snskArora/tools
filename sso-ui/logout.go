@@ -31,6 +31,16 @@ func hasRememberedLogin(r *http.Request) bool {
 	return false
 }
 
+// hasSessionCookie reports whether the browser sends a Kratos session cookie, valid or not.
+func hasSessionCookie(r *http.Request) bool {
+	for _, c := range r.Cookies() {
+		if strings.HasSuffix(c.Name, "ory_kratos_session") {
+			return true
+		}
+	}
+	return false
+}
+
 // forgetRememberedLogin drops Hydra's login cookie from the browser. Hydra does it itself while the
 // login exists on its side, but leaves the cookie behind once an admin has ended that login.
 func forgetRememberedLogin(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +76,16 @@ func (s *Server) handleLogoutPage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.problem(w, r, "whoami", err)
 			return
+		}
+		if state == sessionNone && hasSessionCookie(r) {
+			signedIn, err := s.kratos.StillSignedIn(r.Context(), r.Header.Get("Cookie"))
+			if err != nil {
+				s.problem(w, r, "confirm no session", err)
+				return
+			}
+			if signedIn {
+				state = sessionOK
+			}
 		}
 		if state == sessionNone {
 			// Hydra ends every sign-out here. The marker still being set means it had no login to end.
@@ -119,8 +139,16 @@ func (s *Server) handleLogoutConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if challenge := r.PostForm.Get("logout_challenge"); challenge != "" {
-		s.finishLogout(w, r, challenge)
-		return
+		_, done, err := s.hydra.GetLogout(r.Context(), challenge)
+		switch {
+		case err == nil && done == "":
+			s.finishLogout(w, r, challenge)
+			return
+		case err != nil && !errors.Is(err, errChallengeUnknown):
+			s.problem(w, r, "get logout request", err)
+			return
+		}
+		// Expired or used while the page was open: sign out from the start, as without a challenge.
 	}
 	if err := s.kratos.EndSession(r.Context(), r.Header.Get("Cookie")); err != nil {
 		s.problem(w, r, "end kratos session", err)

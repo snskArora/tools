@@ -16,6 +16,8 @@ import (
 const testKey = "0123456789abcdef0123456789abcdef"
 
 type fakeKratos struct {
+	stillIn     bool
+	stillErr    error
 	state       sessionState
 	session     *Session
 	whoamiErr   error
@@ -33,16 +35,32 @@ func (f *fakeKratos) Whoami(_ context.Context, cookie string) (sessionState, *Se
 	f.gotCookies = append(f.gotCookies, cookie)
 	return f.state, f.session, f.whoamiErr
 }
-func (f *fakeKratos) GetIdentity(context.Context, string) (*Identity, error) {
+func (f *fakeKratos) StillSignedIn(context.Context, string) (bool, error) {
+	return f.stillIn, f.stillErr
+}
+func (f *fakeKratos) FindByUsername(_ context.Context, username string) (*Identity, error) {
+	if username != "asha" {
+		return nil, errors.New("asked for the wrong username " + username)
+	}
 	return f.identity, f.identErr
 }
-func (f *fakeKratos) SessionActive(_ context.Context, sessionID, _ string) (bool, error) {
+func (f *fakeKratos) GetIdentity(_ context.Context, id string) (*Identity, error) {
+	if id != "user-1" {
+		return nil, errors.New("asked for the wrong identity " + id)
+	}
+	return f.identity, f.identErr
+}
+func (f *fakeKratos) SessionActive(_ context.Context, sessionID, identityID string) (bool, error) {
+	if identityID != "user-1" {
+		return false, errors.New("asked for the wrong identity " + identityID)
+	}
 	f.gotSession = sessionID
 	return sessionID != "" && !f.sessionDead, f.sessionErr
 }
 func (f *fakeKratos) EndSession(context.Context, string) error { f.ended++; return f.endErr }
 
 type fakeHydra struct {
+	logoutDone  string
 	consent     *ConsentRequest
 	consentDone string
 	consentErr  error
@@ -68,7 +86,7 @@ func (f *fakeHydra) RejectConsent(_ context.Context, _ string, reason string) (s
 	return "https://auth.example/oauth2/auth?consent_verifier=denied", nil
 }
 func (f *fakeHydra) GetLogout(context.Context, string) (*LogoutRequest, string, error) {
-	return f.logout, "", f.logoutErr
+	return f.logout, f.logoutDone, f.logoutErr
 }
 func (f *fakeHydra) AcceptLogout(_ context.Context, challenge string) (string, error) {
 	f.loggedOut = challenge
@@ -331,6 +349,67 @@ func TestLogout(t *testing.T) {
 			t.Fatalf("status %d loggedOut %q", w.Code, h.loggedOut)
 		}
 	})
+	t.Run("used challenge continues or starts over", func(t *testing.T) {
+		k, h := &fakeKratos{}, &fakeHydra{logoutDone: "https://auth.example/done"}
+		s := testServer(t, k, h)
+		if w := get(s, "/logout?logout_challenge=l1"); w.Code != 303 || w.Header().Get("Location") != "https://auth.example/done" {
+			t.Fatalf("get: status %d location %q", w.Code, w.Header().Get("Location"))
+		}
+		w := post(s, url.Values{"logout_challenge": {"l1"}}, map[string]string{"Sec-Fetch-Site": "same-origin"})
+		if w.Code != 303 || h.loggedOut != "" || k.ended != 1 || w.Header().Get("Location") != "https://auth.example/oauth2/sessions/logout" {
+			t.Fatalf("post: status %d loggedOut %q ended %d", w.Code, h.loggedOut, k.ended)
+		}
+	})
+	t.Run("marker cookie is safe and removed at the end", func(t *testing.T) {
+		s := testServer(t, &fakeKratos{}, &fakeHydra{logout: &LogoutRequest{}})
+		find := func(w *httptest.ResponseRecorder) *http.Cookie {
+			for _, c := range w.Result().Cookies() {
+				if c.Name == logoutCookie {
+					return c
+				}
+			}
+			t.Fatal("no marker cookie in the answer")
+			return nil
+		}
+		set := find(post(s, url.Values{}, map[string]string{"Sec-Fetch-Site": "same-origin"}))
+		if !set.Secure || !set.HttpOnly || set.Path != "/" || set.Domain != "" || set.MaxAge != 120 || set.SameSite != http.SameSiteLaxMode {
+			t.Fatalf("marker %+v", set)
+		}
+		if gone := find(get(s, "/logout?logout_challenge=l1", marker)); gone.MaxAge >= 0 {
+			t.Fatalf("marker not removed: %+v", gone)
+		}
+	})
+	t.Run("no session but a cookie is double-checked", func(t *testing.T) {
+		cookie := &http.Cookie{Name: "__Host-ory_kratos_session", Value: "v"}
+		for _, tc := range []struct {
+			k      fakeKratos
+			status int
+			body   string
+		}{
+			{fakeKratos{stillErr: errors.New("db down")}, 502, "went wrong"},
+			{fakeKratos{stillIn: true}, 200, `method="post"`},
+			{fakeKratos{}, 200, "not signed in"},
+		} {
+			w := get(testServer(t, &tc.k, &fakeHydra{}), "/logout", cookie)
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.body) {
+				t.Errorf("status %d want %d with %q", w.Code, tc.status, tc.body)
+			}
+		}
+	})
+	t.Run("confirm with an expired challenge starts over", func(t *testing.T) {
+		k, h := &fakeKratos{}, &fakeHydra{logoutErr: errChallengeUnknown}
+		w := post(testServer(t, k, h), url.Values{"logout_challenge": {"old"}}, map[string]string{"Sec-Fetch-Site": "same-origin"})
+		if w.Code != 303 || w.Header().Get("Location") != "https://auth.example/oauth2/sessions/logout" || k.ended != 1 || h.loggedOut != "" {
+			t.Fatalf("status %d location %q ended %d loggedOut %q", w.Code, w.Header().Get("Location"), k.ended, h.loggedOut)
+		}
+	})
+	t.Run("confirm while kratos fails sets no marker", func(t *testing.T) {
+		k, h := &fakeKratos{endErr: errors.New("boom")}, &fakeHydra{}
+		w := post(testServer(t, k, h), url.Values{}, map[string]string{"Sec-Fetch-Site": "same-origin"})
+		if w.Code != 502 || w.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("status %d cookie %q", w.Code, w.Header().Get("Set-Cookie"))
+		}
+	})
 	t.Run("cross-site post refused", func(t *testing.T) {
 		for _, headers := range []map[string]string{{"Sec-Fetch-Site": "cross-site"}, {"Origin": "https://evil.example"}} {
 			k, h := &fakeKratos{}, &fakeHydra{}
@@ -388,6 +467,8 @@ func TestTokenHook(t *testing.T) {
 		{name: "signed out", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identity: &active, sessionDead: true}, hydra: fakeHydra{client: &grafana}, status: 403},
 		{name: "token from before session binding", key: testKey, body: `{"session":{"id_token":{"subject":"user-1"},"extra":{}},"request":{"client_id":"grafana","grant_types":["refresh_token"]}}`, kratos: fakeKratos{identity: &active}, hydra: fakeHydra{client: &grafana}, status: 403},
 		{name: "session lookup fails", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identity: &active, sessionErr: errors.New("boom")}, hydra: fakeHydra{client: &grafana}, status: 502},
+		{name: "app lookup fails", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identity: &active}, hydra: fakeHydra{clientErr: errors.New("boom")}, status: 502},
+		{name: "no app id", key: testKey, body: `{"session":{"id_token":{"subject":"user-1"},"extra":{"sso_session":"s"}},"request":{"grant_types":["refresh_token"]}}`, kratos: fakeKratos{identity: &active}, hydra: fakeHydra{client: &grafana}, status: 403},
 		{name: "kratos down", key: testKey, body: body("refresh_token"), kratos: fakeKratos{identErr: errors.New("boom")}, status: 502},
 		{name: "no subject", key: testKey, body: `{"session":{},"request":{"client_id":"grafana","grant_types":["refresh_token"]}}`, status: 403},
 		{name: "bad json", key: testKey, body: `{`, status: 400},
@@ -418,6 +499,21 @@ func TestTokenHook(t *testing.T) {
 	}
 }
 
+func TestTokenHookKeepsSid(t *testing.T) {
+	active, grafana := person("grafana"), app("grafana")
+	for ext, want := range map[string]any{`{"sid":"hydra-1","other":"x"}`: "hydra-1", `{}`: nil, `{"sid":5}`: nil} {
+		body := `{"session":{"id_token":{"subject":"user-1","id_token_claims":{"sub":"user-1","ext":` + ext + `}},"extra":{"sso_session":"s"}},"request":{"client_id":"grafana","grant_types":["refresh_token"]}}`
+		w := hook(testServer(t, &fakeKratos{identity: &active}, &fakeHydra{client: &grafana}), testKey, body)
+		var out tokenHookResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
+			t.Fatalf("status %d err %v", w.Code, err)
+		}
+		if out.Session.IDToken["sid"] != want || out.Session.IDToken["other"] != nil || out.Session.AccessToken["sid"] != nil {
+			t.Errorf("ext %s: id token %v access token %v", ext, out.Session.IDToken, out.Session.AccessToken)
+		}
+	}
+}
+
 func TestHookNotOnPublicListener(t *testing.T) {
 	s := testServer(t, &fakeKratos{}, &fakeHydra{})
 	r := httptest.NewRequest(http.MethodPost, "https://auth.example/hooks/token", strings.NewReader("{}"))
@@ -439,6 +535,9 @@ func TestAssets(t *testing.T) {
 		}
 	}
 	w := get(s, "/logout")
+	if csp := w.Header().Get("Content-Security-Policy"); csp != "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self' https://*.example.org; frame-ancestors 'none'; base-uri 'none'" {
+		t.Errorf("policy changed: %q", csp)
+	}
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self' https://*.example.org;") {
 		t.Errorf("form-action lacks the app origins: %q", w.Header().Get("Content-Security-Policy"))
 	}

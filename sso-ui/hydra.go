@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 var (
@@ -65,6 +66,13 @@ type rejectBody struct {
 type LogoutRequest struct {
 	Subject     string `json:"subject"`
 	RPInitiated bool   `json:"rp_initiated"`
+	// Set only for sign-outs started without an ID token. Hydra refuses them later, but only at the
+	// end of the redirect chain, so it is checked here.
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+func (l LogoutRequest) expired() bool {
+	return l.ExpiresAt != nil && !l.ExpiresAt.IsZero() && time.Now().After(*l.ExpiresAt)
 }
 
 type redirect struct {
@@ -157,6 +165,9 @@ func (h *Hydra) GetLogout(ctx context.Context, challenge string) (*LogoutRequest
 	var lr LogoutRequest
 	if err := decode(b, &lr, "logout request"); err != nil {
 		return nil, "", err
+	}
+	if lr.expired() {
+		return nil, "", errChallengeUnknown
 	}
 	return &lr, "", nil
 }

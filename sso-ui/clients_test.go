@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func upstream(t *testing.T, h http.HandlerFunc) (string, *http.Client) {
@@ -272,7 +273,7 @@ func TestLoadConfig(t *testing.T) {
 		"SSO_APP_ORIGINS":   "https://*.example.org https://app.example.net",
 	}
 	set := func(t *testing.T, over map[string]string) {
-		for _, k := range []string{"SSO_PUBLIC_URL", "KRATOS_PUBLIC_URL", "KRATOS_ADMIN_URL", "HYDRA_ADMIN_URL", "TOKEN_HOOK_KEY", "TOKEN_HOOK_KEY_FILE", "SSO_LINKS", "SSO_APP_ORIGINS", "SSO_LISTEN", "SSO_HOOK_LISTEN"} {
+		for _, k := range []string{"SSO_PUBLIC_URL", "KRATOS_PUBLIC_URL", "KRATOS_ADMIN_URL", "HYDRA_ADMIN_URL", "TOKEN_HOOK_KEY", "TOKEN_HOOK_KEY_FILE", "SSO_LINKS", "SSO_APP_ORIGINS", "LOOKUP_CLIENT", "LOOKUP_KEY", "LOOKUP_KEY_FILE", "SSO_LISTEN", "SSO_HOOK_LISTEN"} {
 			t.Setenv(k, "")
 		}
 		for k, v := range good {
@@ -304,18 +305,22 @@ func TestLoadConfig(t *testing.T) {
 		}
 	})
 	bad := map[string]map[string]string{
-		"public url must be https":    {"SSO_PUBLIC_URL": "http://auth.example"},
-		"public url must be absolute": {"SSO_PUBLIC_URL": "auth.example"},
-		"public url without query":    {"SSO_PUBLIC_URL": "https://auth.example/?x=1"},
-		"public url without userinfo": {"SSO_PUBLIC_URL": "https://u:p@auth.example"},
-		"missing kratos admin url":    {"KRATOS_ADMIN_URL": ""},
-		"hydra url with odd scheme":   {"HYDRA_ADMIN_URL": "ftp://hydra-admin"},
-		"short hook key":              {"TOKEN_HOOK_KEY": "short"},
-		"missing hook key":            {"TOKEN_HOOK_KEY": ""},
-		"unreadable hook key file":    {"TOKEN_HOOK_KEY": "", "TOKEN_HOOK_KEY_FILE": "/nonexistent/key"},
-		"link without https":          {"SSO_LINKS": "Home=http://example.org"},
-		"link without label":          {"SSO_LINKS": "=https://example.org"},
-		"link that is javascript":     {"SSO_LINKS": "X=javascript:alert(1)"},
+		"public url must be https":         {"SSO_PUBLIC_URL": "http://auth.example"},
+		"public url must be absolute":      {"SSO_PUBLIC_URL": "auth.example"},
+		"public url without query":         {"SSO_PUBLIC_URL": "https://auth.example/?x=1"},
+		"public url without userinfo":      {"SSO_PUBLIC_URL": "https://u:p@auth.example"},
+		"missing kratos admin url":         {"KRATOS_ADMIN_URL": ""},
+		"hydra url with odd scheme":        {"HYDRA_ADMIN_URL": "ftp://hydra-admin"},
+		"short hook key":                   {"TOKEN_HOOK_KEY": "short"},
+		"missing hook key":                 {"TOKEN_HOOK_KEY": ""},
+		"unreadable hook key file":         {"TOKEN_HOOK_KEY": "", "TOKEN_HOOK_KEY_FILE": "/nonexistent/key"},
+		"link without https":               {"SSO_LINKS": "Home=http://example.org"},
+		"link without label":               {"SSO_LINKS": "=https://example.org"},
+		"app origin that adds a directive": {"SSO_APP_ORIGINS": "https://app.example;script-src"},
+		"lookup without a key":             {"LOOKUP_CLIENT": "koshpal"},
+		"lookup with a short key":          {"LOOKUP_CLIENT": "koshpal", "LOOKUP_KEY": "short"},
+		"lookup sharing the hook key":      {"LOOKUP_CLIENT": "koshpal", "LOOKUP_KEY": key},
+		"link that is javascript":          {"SSO_LINKS": "X=javascript:alert(1)"},
 	}
 	for name, over := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -324,5 +329,67 @@ func TestLoadConfig(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+func TestRejectConsent(t *testing.T) {
+	var got string
+	status := http.StatusOK
+	base, hc := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, 1024)
+		n, _ := r.Body.Read(b)
+		got = r.Method + " " + r.URL.RequestURI() + " " + string(b[:n])
+		w.WriteHeader(status)
+		w.Write([]byte(`{"redirect_to":"https://app.example/denied"}`))
+	})
+	h := &Hydra{admin: base, hc: hc}
+	to, err := h.RejectConsent(context.Background(), "c1", "no")
+	want := `PUT /admin/oauth2/auth/requests/consent/reject?consent_challenge=c1 {"error":"access_denied","error_description":"no","status_code":403}`
+	if err != nil || to != "https://app.example/denied" || got != want {
+		t.Fatalf("to %q err %v\n got %s\nwant %s", to, err, got, want)
+	}
+	status = http.StatusInternalServerError
+	if _, err := h.RejectConsent(context.Background(), "c1", "no"); err == nil {
+		t.Fatal("a 500 must be an error")
+	}
+}
+
+func TestConsentAndLogoutRequestChecks(t *testing.T) {
+	past, future := time.Now().Add(-time.Minute).Format(time.RFC3339), time.Now().Add(time.Hour).Format(time.RFC3339)
+	bodies := map[string]string{
+		"nosubject": `{"challenge":"x","client":{"client_id":"a"}}`,
+		"noclient":  `{"challenge":"x","subject":"u"}`,
+		"old":       `{"subject":"u","expires_at":"` + past + `"}`,
+		"fresh":     `{"subject":"u","expires_at":"` + future + `"}`,
+		"never":     `{"subject":"u","expires_at":null}`,
+	}
+	base, hc := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		c := r.URL.Query().Get("consent_challenge") + r.URL.Query().Get("logout_challenge")
+		if c == "unauthorized" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		w.Write([]byte(bodies[c]))
+	})
+	h := &Hydra{admin: base, hc: hc}
+	ctx := context.Background()
+	for _, c := range []string{"nosubject", "noclient"} {
+		if _, _, err := h.GetConsent(ctx, c); err == nil {
+			t.Errorf("%s: expected an error", c)
+		}
+	}
+	for c, expired := range map[string]bool{"old": true, "unauthorized": true, "fresh": false, "never": false} {
+		if _, _, err := h.GetLogout(ctx, c); errors.Is(err, errChallengeUnknown) != expired || (!expired && err != nil) {
+			t.Errorf("%s: err %v", c, err)
+		}
+	}
+}
+
+func TestStillSignedIn(t *testing.T) {
+	for status, want := range map[int]struct{ in, err bool }{200: {true, false}, 401: {false, false}, 500: {false, true}} {
+		base, hc := upstream(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) })
+		in, err := (&Kratos{public: base, hc: hc}).StillSignedIn(context.Background(), "c=1")
+		if in != want.in || (err != nil) != want.err {
+			t.Errorf("status %d: %v %v", status, in, err)
+		}
 	}
 }

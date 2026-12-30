@@ -38,6 +38,9 @@ func run() error {
 		return err
 	}
 	servers := []*http.Server{newHTTPServer(cfg.Listen, srv.publicHandler()), newHTTPServer(cfg.HookListen, srv.hookHandler())}
+	if cfg.LookupClient != "" {
+		servers = append(servers, newHTTPServer(cfg.LookupListen, srv.lookupHandler()))
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
