@@ -79,6 +79,11 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 40)
 	rand.Read(b)
 	name, secret := invitePrefix+hex.EncodeToString(b[:8]), base64.RawURLEncoding.EncodeToString(b[8:])
+	entry := change{Actor: by.Traits.Username, ActorID: by.ID, Action: "invite.create", Detail: name}
+	if s.record(r.Context(), entry) != nil {
+		s.notLogged(w)
+		return
+	}
 	// The invite is an inactive account that nobody can sign in to, until the link fills it in.
 	id, err := s.kratos.CreateIdentity(r.Context(), map[string]any{
 		"schema_id": "person", "state": "inactive",
@@ -87,10 +92,10 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		"metadata_admin":  adminData{Invite: &Invite{Hash: inviteHash(secret), Expires: time.Now().Add(inviteLife).UTC().Truncate(time.Second), By: by.Traits.Username}},
 	})
 	if err != nil {
+		s.failed(r.Context(), entry)
 		s.problem(w, r, "create invite", err)
 		return
 	}
-	s.log.Info("invite created", "subject", by.ID, "invite", id)
 	s.invitesPage(w, r, s.publicPath("/signup", url.Values{"invite": {id + "." + secret}}))
 }
 
@@ -117,7 +122,9 @@ func (s *Server) handleCancelInvite(w http.ResponseWriter, r *http.Request) {
 		i, err := s.kratos.GetIdentity(r.Context(), id)
 		if err == nil && i.openInvite() {
 			err = s.kratos.DeleteIdentity(r.Context(), i.ID)
-			s.log.Info("invite cancelled", "subject", by.ID, "invite", i.ID)
+			if err == nil {
+				s.record(r.Context(), change{Actor: by.Traits.Username, ActorID: by.ID, Action: "invite.cancel", Detail: i.Traits.Username})
+			}
 		}
 		if err != nil && !errors.Is(err, errIdentityUnknown) {
 			s.problem(w, r, "cancel invite", err)
@@ -223,7 +230,7 @@ func (s *Server) handleSignupSubmit(w http.ResponseWriter, r *http.Request) {
 			s.signupPage(w, http.StatusUnprocessableEntity, code, i, name, email, why)
 			return
 		}
-		s.log.Info("account created from an invite", "subject", i.ID, "by", i.MetadataAdmin.Invite.By)
+		s.record(r.Context(), change{Actor: name, ActorID: i.ID, Action: "person.create", Person: name, PersonID: i.ID, Detail: "from " + i.Traits.Username + ", made by " + i.MetadataAdmin.Invite.By})
 	}
 	link, err := s.kratos.SignInLink(r.Context(), i.ID)
 	if err == nil && !strings.HasPrefix(link, s.cfg.PublicURL+"/self-service/recovery?") {

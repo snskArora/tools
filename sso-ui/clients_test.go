@@ -277,12 +277,13 @@ func TestLoadConfig(t *testing.T) {
 		"KETO_READ_URL":     "http://keto-read",
 		"KETO_WRITE_URL":    "http://keto-write",
 		"SSO_ROLES_DIR":     "/roles",
+		"SSO_DB_URL":        "postgres://sso_ui@db/sso_ui",
 		"TOKEN_HOOK_KEY":    key,
 		"SSO_LINKS":         "Home=https://example.org, Notes=https://notes.example.org",
 		"SSO_APP_ORIGINS":   "https://*.example.org https://app.example.net",
 	}
 	set := func(t *testing.T, over map[string]string) {
-		for _, k := range []string{"SSO_PUBLIC_URL", "KRATOS_PUBLIC_URL", "KRATOS_ADMIN_URL", "HYDRA_ADMIN_URL", "KETO_READ_URL", "KETO_WRITE_URL", "SSO_ROLES_DIR", "TOKEN_HOOK_KEY", "TOKEN_HOOK_KEY_FILE", "SSO_LINKS", "SSO_APP_ORIGINS", "LOOKUP_CLIENT", "LOOKUP_KEY", "LOOKUP_KEY_FILE", "SSO_LISTEN", "SSO_HOOK_LISTEN"} {
+		for _, k := range []string{"SSO_PUBLIC_URL", "KRATOS_PUBLIC_URL", "KRATOS_ADMIN_URL", "HYDRA_ADMIN_URL", "KETO_READ_URL", "KETO_WRITE_URL", "SSO_ROLES_DIR", "SSO_DB_URL", "SSO_DB_URL_FILE", "TOKEN_HOOK_KEY", "TOKEN_HOOK_KEY_FILE", "SSO_LINKS", "SSO_APP_ORIGINS", "LOOKUP_CLIENT", "LOOKUP_KEY", "LOOKUP_KEY_FILE", "SSO_LISTEN", "SSO_HOOK_LISTEN"} {
 			t.Setenv(k, "")
 		}
 		for k, v := range good {
@@ -322,6 +323,7 @@ func TestLoadConfig(t *testing.T) {
 		"hydra url with odd scheme":        {"HYDRA_ADMIN_URL": "ftp://hydra-admin"},
 		"missing keto url":                 {"KETO_WRITE_URL": ""},
 		"missing role folder":              {"SSO_ROLES_DIR": ""},
+		"missing database":                 {"SSO_DB_URL": ""},
 		"short hook key":                   {"TOKEN_HOOK_KEY": "short"},
 		"missing hook key":                 {"TOKEN_HOOK_KEY": ""},
 		"unreadable hook key file":         {"TOKEN_HOOK_KEY": "", "TOKEN_HOOK_KEY_FILE": "/nonexistent/key"},

@@ -1,6 +1,6 @@
 # sso-ui
 
-The pages of the homelab single sign-on, and the part that decides whether a signed-in person gets tokens for an app. It sits between [Ory Hydra](https://github.com/ory/hydra) (OAuth2 / OpenID Connect) and [Ory Kratos](https://github.com/ory/kratos) (accounts and sessions), and asks [Ory Keto](https://github.com/ory/keto) who holds which role. Go; one outside library, [hujson](https://github.com/tailscale/hujson), reads the role files.
+The pages of the homelab single sign-on, and the part that decides whether a signed-in person gets tokens for an app. It sits between [Ory Hydra](https://github.com/ory/hydra) (OAuth2 / OpenID Connect) and [Ory Kratos](https://github.com/ory/kratos) (accounts and sessions), and asks [Ory Keto](https://github.com/ory/keto) who holds which role. Go, with two outside libraries: [hujson](https://github.com/tailscale/hujson) reads the role files, [pq](https://github.com/lib/pq) talks to Postgres.
 
 Accounts are created by invite only.
 
@@ -13,6 +13,7 @@ Accounts are created by invite only.
 | `GET /sessions`, `POST /sessions` | public | Where the person is signed in, and signing out everywhere else. |
 | `GET /signup`, `POST /signup` | public | Creating an account from an invite link. |
 | `GET /invites`, `POST /invites`, `POST /invites/cancel` | public | Making and cancelling invite links. Needs the role `iam.new_user.invite`. |
+| `/people`, `/roles`, `/bundles`, `/log` | public | Who has which role, bundles, and the change log. Looking needs the role `iam.viewer`, changing the bundle `admins`. |
 | `/account`, `/account/...` | public | Changing the username or email, and choosing a verified email from GitHub. |
 | `GET /recovery`, `GET /error` | public | How to get a reset link (no email is sent), and Kratos' error page. |
 | `GET /consent` | public | Hydra sends the browser here after login. No page is shown when all is well. |
@@ -30,8 +31,8 @@ Accounts are created by invite only.
 - **Refused usernames:** `admin`, `root`, anything starting with `sunny` or `invite-`, and taken ones.
 - **Verified email:** `metadata_public.email_verified` holds the address that was verified, through GitHub (scope `user:email`). Without the marker the account was made by the administrator, who vouches for the address. An app that asks for the `email` scope opens only with a verified one, and no token carries an unverified one.
 - **GitHub and the account must have the same email.** After linking, the person picks one of GitHub's verified addresses. Leaving without picking unlinks GitHub at the next visit to the start page or an app. An address that another account already has verified is refused.
-- **Changing the email** unlinks GitHub and makes it unverified. **Changing the username** removes all roles and groups.
-- `/account` and `/invites` need a code and a sign-in from the last 15 minutes.
+- **Changing the email** unlinks GitHub and makes it unverified. **Changing the username** removes all roles and groups; the last administrator cannot do it.
+- `/account`, `/invites` and the management pages need a code and a sign-in from the last 15 minutes.
 - Checks and changes on accounts are one step only inside one process: run a single replica.
 
 ### Roles
@@ -42,6 +43,14 @@ Each app has a role file (`*.jsonc` in `SSO_ROLES_DIR`): its OAuth client, and i
 - An app with `{"access": "roles"}` in its Hydra client metadata opens only for people with one of its roles. The token then carries `role`, the highest one they hold, and no `groups`. A role that is not in the files gives nothing.
 - At start the service makes two bundles match the files, and tries again every 10 seconds until it has: `admins` holds every role, `viewer` those marked `"viewer": true`. It leaves other bundles alone.
 - If Keto does not answer, nothing is granted and no token is refreshed.
+
+### Managing people and roles
+
+- Every change reads the roles and the account again first, inside one lock, so an administrator who lost the bundle a moment ago is refused.
+- The last active administrator with two-step verification cannot lose `admins` or be disabled.
+- The bundles `admins` and `viewer` cannot be edited. A bundle that somebody has cannot be deleted, and a name that somebody still holds cannot be used for a new one.
+- **Change log:** one table in Postgres, written before the change is made. If that fails, nothing is given; taking away goes on, and the entry goes to the service's own log at level `ERROR`. A change that was logged and then failed gets a second entry, `failed`. Entries hold usernames and account ids, never email addresses. Changes of the bundles at start, invites, sign-ups, and username and email changes are logged too.
+- The database role needs only `SELECT`, and `INSERT` on the columns the service writes. It should not own the table. Columns: `id`, `at`, `written_by` (default `current_user`), `actor`, `actor_id`, `action`, `person`, `person_id`, `detail`.
 
 ### Consent rules
 
@@ -87,6 +96,7 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `HYDRA_ADMIN_URL` | yes | Hydra admin API, in-cluster |
 | `KETO_READ_URL`, `KETO_WRITE_URL` | yes | Keto's two APIs, in-cluster. They have no login: let only this service reach them |
 | `SSO_ROLES_DIR` | yes | Folder with the role files |
+| `SSO_DB_URL_FILE` or `SSO_DB_URL` | yes | Postgres URL of the change log, role `sso_ui` |
 | `TOKEN_HOOK_KEY_FILE` or `TOKEN_HOOK_KEY` | yes | Shared key for the token hook, 32 characters or more |
 | `LOOKUP_CLIENT` | no | Client id of the app that may use the lookup; its `allowed_groups` decide `allowed` |
 | `LOOKUP_KEY_FILE` or `LOOKUP_KEY` | with `LOOKUP_CLIENT` | That app's key, 32 characters or more, different from the token hook key |
@@ -97,7 +107,7 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `SSO_LOOKUP_LISTEN` | no | Lookup listener, default `:3002`. Never route it publicly. |
 | `SSO_HOOK_LISTEN` | no | Internal listener, default `:3001`. Never route it publicly. |
 
-The service keeps no state of its own; accounts and invites live in Kratos, roles in Keto.
+The service keeps no state of its own; accounts and invites live in Kratos, roles in Keto, the change log in Postgres.
 
 ## Build and test
 
@@ -106,7 +116,7 @@ make test
 make build
 ```
 
-`TEST_KETO_READ` and `TEST_KETO_WRITE` point one more test at a real, disposable Keto; `TEST_ROLES_DIR` checks a folder of role files.
+`TEST_KETO_READ` and `TEST_KETO_WRITE` point one more test at a real, disposable Keto; `TEST_DB_URL` does the same for a disposable Postgres with the table in it; `TEST_ROLES_DIR` checks a folder of role files.
 
 ## Image
 

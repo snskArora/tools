@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tailscale/hujson"
@@ -141,8 +142,8 @@ type roleStore interface {
 	Held(ctx context.Context, person string, roles []string) ([]string, error)
 	// RemovePerson takes every role and bundle away from the person.
 	RemovePerson(ctx context.Context, person string) error
-	// SetBundle makes the bundle hold exactly these roles.
-	SetBundle(ctx context.Context, bundle string, roles []string) (added, removed int, err error)
+	Holdings(ctx context.Context) (holdings, error)
+	Change(ctx context.Context, changes []tupleChange) error
 }
 
 type subjectSet struct {
@@ -223,11 +224,11 @@ func (k *Keto) RemovePerson(ctx context.Context, person string) error {
 	return nil
 }
 
-func (k *Keto) bundleRoles(ctx context.Context, bundle string) ([]string, error) {
-	var out []string
+func (k *Keto) entries(ctx context.Context, namespace string) ([]tuple, error) {
+	var out []tuple
 	token := ""
 	for {
-		q := map[string][]string{"namespace": {"Role"}, "relation": {"members"}, "subject_set.namespace": {"Bundle"}, "subject_set.object": {bundle}, "subject_set.relation": {"members"}, "page_size": {"500"}, "page_token": {token}}
+		q := map[string][]string{"namespace": {namespace}, "relation": {"members"}, "page_size": {"500"}, "page_token": {token}}
 		_, b, err := do(ctx, k.hc, call{method: http.MethodGet, base: k.read, path: "/relation-tuples", query: q}, http.StatusOK)
 		if err != nil {
 			return nil, err
@@ -236,12 +237,10 @@ func (k *Keto) bundleRoles(ctx context.Context, bundle string) ([]string, error)
 			Tuples []tuple `json:"relation_tuples"`
 			Next   string  `json:"next_page_token"`
 		}
-		if err := decode(b, &p, "bundle"); err != nil {
+		if err := decode(b, &p, "role entries"); err != nil {
 			return nil, err
 		}
-		for _, t := range p.Tuples {
-			out = append(out, t.Object)
-		}
+		out = append(out, p.Tuples...)
 		if p.Next == "" {
 			return out, nil
 		}
@@ -249,47 +248,140 @@ func (k *Keto) bundleRoles(ctx context.Context, bundle string) ([]string, error)
 	}
 }
 
-// SetBundle reads first: Keto stores an entry twice when it is added twice.
-func (k *Keto) SetBundle(ctx context.Context, bundle string, roles []string) (added, removed int, err error) {
-	have, err := k.bundleRoles(ctx, bundle)
-	if err != nil {
-		return 0, 0, err
+// holdings is everything Keto knows: what each person was given, and what each bundle holds.
+type holdings struct {
+	people  map[string][]string
+	bundles map[string][]string
+}
+
+func (h holdings) isAdmin(person string) bool { return slices.Contains(h.people[person], bundleAdmins) }
+
+func (h holdings) holders(name string) []string {
+	var out []string
+	for person, given := range h.people {
+		if slices.Contains(given, name) {
+			out = append(out, person)
+		}
 	}
-	type change struct {
-		Action string `json:"action"`
-		Tuple  tuple  `json:"relation_tuple"`
+	return out
+}
+
+// effective lists every role the person ends up with, through bundles too.
+func (h holdings) effective(person string) []string {
+	var out []string
+	for _, g := range h.people[person] {
+		if isRole(g) {
+			out = append(out, g)
+		} else {
+			out = append(out, h.bundles[g]...)
+		}
 	}
-	var changes []change
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func isRole(name string) bool { return strings.Contains(name, ".") }
+
+func (k *Keto) Holdings(ctx context.Context) (holdings, error) {
+	h := holdings{people: map[string][]string{}, bundles: map[string][]string{}}
+	for _, ns := range []string{"Role", "Bundle"} {
+		list, err := k.entries(ctx, ns)
+		if err != nil {
+			return holdings{}, err
+		}
+		for _, t := range list {
+			to := h.people
+			if t.Subject.Namespace == "Bundle" {
+				to = h.bundles
+			}
+			if !slices.Contains(to[t.Subject.Object], t.Object) {
+				to[t.Subject.Object] = append(to[t.Subject.Object], t.Object)
+			}
+		}
+	}
+	for _, m := range []map[string][]string{h.people, h.bundles} {
+		for _, v := range m {
+			slices.Sort(v)
+		}
+	}
+	return h, nil
+}
+
+type tupleChange struct {
+	Action string `json:"action"`
+	Tuple  tuple  `json:"relation_tuple"`
+}
+
+const (
+	insertEntry = "insert"
+	deleteEntry = "delete"
+)
+
+// personEntry gives a role or a bundle to a person, or takes it away.
+func personEntry(action, name, person string) tupleChange {
+	t := roleMember(name, subjectSet{Namespace: "User", Object: person})
+	if !isRole(name) {
+		t.Namespace = "Bundle"
+	}
+	return tupleChange{action, t}
+}
+
+// bundleDiff lists what has to change for the bundle to hold exactly the wanted roles.
+func bundleDiff(bundle string, have, want []string) (diff []tupleChange, added, removed []string) {
 	subject := subjectSet{Namespace: "Bundle", Object: bundle, Relation: "members"}
-	for _, r := range roles {
+	for _, r := range want {
 		if !slices.Contains(have, r) {
-			changes = append(changes, change{"insert", roleMember(r, subject)})
-			added++
+			added, diff = append(added, r), append(diff, tupleChange{insertEntry, roleMember(r, subject)})
 		}
 	}
-	slices.Sort(have)
-	for _, r := range slices.Compact(have) {
-		if !slices.Contains(roles, r) {
-			changes = append(changes, change{"delete", roleMember(r, subject)})
-			removed++
+	for _, r := range have {
+		if !slices.Contains(want, r) {
+			removed, diff = append(removed, r), append(diff, tupleChange{deleteEntry, roleMember(r, subject)})
 		}
 	}
-	if len(changes) == 0 {
-		return 0, 0, nil
+	return diff, added, removed
+}
+
+func diffText(bundle string, added, removed []string) string {
+	out := bundle + ":"
+	for _, r := range added {
+		out += " +" + r
 	}
-	_, _, err = do(ctx, k.hc, call{method: http.MethodPatch, base: k.write, path: "/admin/relation-tuples", body: changes}, http.StatusNoContent)
-	return added, removed, err
+	for _, r := range removed {
+		out += " -" + r
+	}
+	return out
+}
+
+// Change applies all of the changes or none. Read Holdings first: Keto stores an entry twice when it is added twice.
+func (k *Keto) Change(ctx context.Context, changes []tupleChange) error {
+	_, _, err := do(ctx, k.hc, call{method: http.MethodPatch, base: k.write, path: "/admin/relation-tuples", body: changes}, http.StatusNoContent)
+	return err
 }
 
 // setOwnBundles keeps the two bundles that follow the role files: admins holds every role, viewer every view role.
 func (s *Server) setOwnBundles(ctx context.Context) error {
-	for bundle, roles := range map[string][]Role{bundleAdmins: s.catalog.all(), bundleViewer: s.catalog.viewers()} {
-		added, removed, err := s.roles.SetBundle(ctx, bundle, names(roles))
-		if err != nil {
-			return fmt.Errorf("bundle %s: %w", bundle, err)
+	s.accounts.Lock()
+	defer s.accounts.Unlock()
+	h, err := s.roles.Holdings(ctx)
+	if err != nil {
+		return err
+	}
+	for _, b := range []struct {
+		name  string
+		roles []Role
+	}{{bundleAdmins, s.catalog.all()}, {bundleViewer, s.catalog.viewers()}} {
+		diff, added, removed := bundleDiff(b.name, h.bundles[b.name], names(b.roles))
+		if len(diff) == 0 {
+			continue
 		}
-		if added+removed > 0 {
-			s.log.Info("bundle updated from the role files", "bundle", bundle, "added", added, "removed", removed)
+		c := change{Actor: "role files", Action: "bundle.change", Detail: diffText(b.name, added, removed)}
+		if err := s.record(ctx, c); err != nil && len(added) > 0 {
+			return fmt.Errorf("bundle %s: %w", b.name, err)
+		}
+		if err := s.roles.Change(ctx, diff); err != nil {
+			s.failed(ctx, c)
+			return fmt.Errorf("bundle %s: %w", b.name, err)
 		}
 	}
 	return nil

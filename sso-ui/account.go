@@ -20,6 +20,7 @@ const (
 	inviteMailDomain = "@invite.invalid"
 	freshFor         = 15 * time.Minute
 	permInvite       = "iam.new_user.invite"
+	permView         = "iam.viewer"
 )
 
 var usernameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,31}$`)
@@ -126,6 +127,12 @@ func (k *Kratos) CreateIdentity(ctx context.Context, body any) (string, error) {
 
 func (k *Kratos) DeleteIdentity(ctx context.Context, id string) error {
 	_, _, err := do(ctx, k.hc, call{method: http.MethodDelete, base: k.admin, path: "/admin/identities/" + url.PathEscape(id)}, http.StatusNoContent, http.StatusNotFound)
+	return err
+}
+
+// EndAllSessions signs the person out of this service on every device.
+func (k *Kratos) EndAllSessions(ctx context.Context, id string) error {
+	_, _, err := do(ctx, k.hc, call{method: http.MethodDelete, base: k.admin, path: "/admin/identities/" + url.PathEscape(id) + "/sessions"}, http.StatusNoContent, http.StatusNotFound)
 	return err
 }
 
@@ -329,14 +336,38 @@ func (s *Server) handleUsername(w http.ResponseWriter, r *http.Request) {
 			why = "This username is taken."
 		}
 	}
+	var h holdings
 	if why == "" {
+		var err error
+		if h, err = s.roles.Holdings(r.Context()); err != nil {
+			s.problem(w, r, "read roles", err)
+			return
+		}
+		if h.isAdmin(id.ID) {
+			other, err := s.otherAdmin(r.Context(), h, id.ID)
+			if err != nil {
+				s.problem(w, r, "look for another admin", err)
+				return
+			}
+			if !other {
+				why = "You are the only administrator, and a new username removes your roles. Make somebody else an administrator first."
+			}
+		}
+	}
+	if why == "" {
+		entry := by(id, "person.username", id, id.Traits.Username+" -> "+name+", lost: "+orNone(h.people[id.ID]))
+		s.record(r.Context(), entry)
 		if err := s.roles.RemovePerson(r.Context(), id.ID); err != nil {
+			s.failed(r.Context(), entry)
 			s.problem(w, r, "remove roles", err)
 			return
 		}
 		err := s.kratos.PatchIdentity(r.Context(), id.ID,
 			patchOp{Op: "replace", Path: "/traits/username", Value: name},
 			patchOp{Op: "add", Path: "/metadata_public/groups", Value: []string{}})
+		if err != nil {
+			s.record(r.Context(), by(id, "failed", id, "the username stays "+id.Traits.Username+", but the roles are gone"))
+		}
 		switch {
 		case errors.Is(err, errTaken):
 			why = "This username is taken."
@@ -349,7 +380,6 @@ func (s *Server) handleUsername(w http.ResponseWriter, r *http.Request) {
 		s.accountPage(w, http.StatusUnprocessableEntity, id, notice{Text: why, Error: true})
 		return
 	}
-	s.log.Info("username changed, roles and groups removed", "subject", id.ID)
 	http.Redirect(w, r, s.publicPath("/", nil), http.StatusSeeOther)
 }
 
@@ -402,7 +432,7 @@ func (s *Server) handleEmail(w http.ResponseWriter, r *http.Request) {
 		s.problem(w, r, "change email", err)
 		return
 	}
-	s.log.Info("email changed, now unverified", "subject", id.ID)
+	s.record(r.Context(), by(id, "person.email", id, ""))
 	http.Redirect(w, r, s.publicPath("/account", nil), http.StatusSeeOther)
 }
 
@@ -492,7 +522,7 @@ func (s *Server) handleEmailFromGitHub(w http.ResponseWriter, r *http.Request) {
 		s.problem(w, r, "store verified email", err)
 		return
 	}
-	s.log.Info("email verified through github", "subject", id.ID)
+	s.record(r.Context(), by(id, "person.email_verify", id, "through GitHub"))
 	http.Redirect(w, r, s.publicPath("/", nil), http.StatusSeeOther)
 }
 

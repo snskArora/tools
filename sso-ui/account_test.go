@@ -42,7 +42,7 @@ func (f *fakeKratos) did() string {
 	return strings.Join(all, "; ")
 }
 
-func (c change) value(path string) any {
+func (c madeChange) value(path string) any {
 	for _, op := range c.ops {
 		if op.Path == path {
 			return op.Value
@@ -256,7 +256,7 @@ func (f *inviteKratos) GetIdentity(ctx context.Context, id string) (*Identity, e
 }
 
 func TestChangeUsername(t *testing.T) {
-	k := &fakeKratos{state: sessionOK, session: fresh(person("admins"))}
+	k := &fakeKratos{state: sessionOK, session: fresh(person("grafana"))}
 	w := send(t, k, http.MethodPost, "/account/username", url.Values{"username": {"asha2"}})
 	if w.Code != 303 || len(k.changes) != 1 || k.changes[0].value("/traits/username") != "asha2" || len(k.changes[0].value("/metadata_public/groups").([]string)) != 0 {
 		t.Errorf("%d %+v", w.Code, k.changes)
@@ -266,7 +266,7 @@ func TestChangeUsername(t *testing.T) {
 		t.Errorf("groups are not cleared on the wire: %s", raw)
 	}
 	for _, name := range []string{"root", "asha"} {
-		k := &fakeKratos{state: sessionOK, session: fresh(person("admins"))}
+		k := &fakeKratos{state: sessionOK, session: fresh(person("grafana"))}
 		if w := send(t, k, http.MethodPost, "/account/username", url.Values{"username": {name}}); w.Code != 422 || len(k.changes) != 0 {
 			t.Errorf("%s: %d %q", name, w.Code, k.did())
 		}

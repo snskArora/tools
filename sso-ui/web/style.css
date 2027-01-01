@@ -38,3 +38,14 @@ code { overflow-wrap: anywhere; color: var(--text); }
 form { margin: 0 0 1rem; }
 section form { margin: 0; }
 .copy { padding: .9rem 1rem; border: 1px dashed var(--accent); border-radius: .5rem; user-select: all; }
+main.wide { max-width: 64rem; }
+.tabs { margin: 0 0 1.5rem; padding: 0 0 .6rem; border-bottom: 1px solid var(--border); }
+.tabs a[aria-current] { color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: .4em; }
+.scroll { overflow-x: auto; margin: 0 0 1.75rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .6rem .9rem .6rem 0; border-top: 1px solid var(--border); text-align: left; vertical-align: top; }
+thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: .9rem; }
+label select { display: block; width: 100%; margin-top: .3rem; padding: .6rem .75rem; border: 1px solid var(--border); border-radius: .5rem; font: inherit; color: var(--text); background: var(--bg); }
+label select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+label.check { margin: 0 0 .5rem; color: var(--text); }
+label.check input { display: inline-block; width: auto; margin: 0 .5rem 0 0; }

@@ -26,6 +26,7 @@ type Config struct {
 	KetoRead     string
 	KetoWrite    string
 	RolesDir     string
+	DatabaseURL  string
 	HookKey      string
 	GitHubAPI    string
 	LookupListen string
@@ -115,6 +116,10 @@ func loadConfig() (Config, error) {
 	c.HookKey = readKey("TOKEN_HOOK_KEY")
 	if len(c.HookKey) < 32 {
 		errs = append(errs, errors.New("the token hook key (TOKEN_HOOK_KEY_FILE or TOKEN_HOOK_KEY) must be at least 32 characters"))
+	}
+
+	if c.DatabaseURL = readKey("SSO_DB_URL"); c.DatabaseURL == "" {
+		errs = append(errs, errors.New("the change log needs a database (SSO_DB_URL_FILE or SSO_DB_URL)"))
 	}
 
 	if c.LookupClient != "" {

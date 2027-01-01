@@ -34,6 +34,7 @@ type identityProvider interface {
 	GetFlowError(ctx context.Context, id string) (string, error)
 	OtherSessions(ctx context.Context, cookie string) ([]Session, error)
 	EndOtherSessions(ctx context.Context, cookie string) error
+	EndAllSessions(ctx context.Context, id string) error
 	PatchIdentity(ctx context.Context, id string, ops ...patchOp) error
 	CreateIdentity(ctx context.Context, body any) (string, error)
 	DeleteIdentity(ctx context.Context, id string) error
@@ -50,6 +51,7 @@ type oauthProvider interface {
 	GetLogout(ctx context.Context, challenge string) (*LogoutRequest, string, error)
 	AcceptLogout(ctx context.Context, challenge string) (string, error)
 	GetClient(ctx context.Context, id string) (*OAuthClient, error)
+	EndPerson(ctx context.Context, subject string) error
 }
 
 type emailSource interface {
@@ -65,17 +67,18 @@ type Server struct {
 	hydra    oauthProvider
 	roles    roleStore
 	catalog  Catalog
+	changes  changeLog
 	pages    *template.Template
 	log      *slog.Logger
 }
 
-func newServer(cfg Config, k identityProvider, h oauthProvider, roles roleStore, catalog Catalog, log *slog.Logger) (*Server, error) {
+func newServer(cfg Config, k identityProvider, h oauthProvider, roles roleStore, catalog Catalog, changes changeLog, log *slog.Logger) (*Server, error) {
 	version := fmt.Sprintf("%x", sha256.Sum256(append(slices.Clone(styleCSS), themeJS...)))[:12]
 	pages, err := template.New("").Funcs(template.FuncMap{"assets": func() string { return version }}).ParseFS(templateFiles, "web/*.html")
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, kratos: k, hydra: h, roles: roles, catalog: catalog, pages: pages, log: log}, nil
+	return &Server{cfg: cfg, kratos: k, hydra: h, roles: roles, catalog: catalog, changes: changes, pages: pages, log: log}, nil
 }
 
 type page struct {
@@ -91,6 +94,9 @@ type page struct {
 	Forms    []formView
 	Sessions []sessionRow
 	Menu     []Link
+	Tabs     []Link
+	Tab      string
+	Tables   []table
 	Secret   string
 }
 
@@ -156,6 +162,15 @@ func (s *Server) publicHandler() http.Handler {
 	mux.HandleFunc("GET /invites", s.handleInvites)
 	mux.HandleFunc("POST /invites", s.handleCreateInvite)
 	mux.HandleFunc("POST /invites/cancel", s.handleCancelInvite)
+	mux.HandleFunc("GET /people", s.handlePeople)
+	mux.HandleFunc("GET /people/{id}", s.handlePerson)
+	mux.HandleFunc("POST /people/{id}/{change}", s.handleChangePerson)
+	mux.HandleFunc("GET /roles", s.handleRolesPage)
+	mux.HandleFunc("GET /bundles", s.handleBundles)
+	mux.HandleFunc("POST /bundles", s.handleCreateBundle)
+	mux.HandleFunc("GET /bundles/{name}", s.handleBundle)
+	mux.HandleFunc("POST /bundles/{name}/{change}", s.handleChangeBundle)
+	mux.HandleFunc("GET /log", s.handleLog)
 	mux.HandleFunc("GET /account", s.handleAccount)
 	mux.HandleFunc("POST /account/username", s.handleUsername)
 	mux.HandleFunc("GET /account/email", s.handleChooseEmail)

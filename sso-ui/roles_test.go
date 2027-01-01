@@ -30,7 +30,7 @@ type fakeRoles struct {
 	held    []string
 	err     error
 	removed []string
-	bundles map[string][]string
+	applied []tupleChange
 	fails   int
 }
 
@@ -55,16 +55,43 @@ func (f *fakeRoles) RemovePerson(_ context.Context, person string) error {
 	}
 	return f.err
 }
-func (f *fakeRoles) SetBundle(_ context.Context, bundle string, roles []string) (int, int, error) {
+func (f *fakeRoles) Holdings(context.Context) (holdings, error) {
+	h := holdings{people: map[string][]string{}, bundles: map[string][]string{}}
 	if f.fails > 0 {
 		f.fails--
-		return 0, 0, errors.New("keto is not up")
+		return h, errors.New("keto is not up")
 	}
-	if f.bundles == nil {
-		f.bundles = map[string][]string{}
+	if f.k != nil && f.k.session != nil && slices.Contains(f.k.session.Identity.MetadataPublic.Groups, "admins") {
+		h.people[f.k.session.Identity.ID] = []string{"admins"}
 	}
-	f.bundles[bundle] = roles
-	return len(roles), 0, nil
+	return h, f.err
+}
+func (f *fakeRoles) Change(_ context.Context, changes []tupleChange) error {
+	f.applied = append(f.applied, changes...)
+	return f.err
+}
+
+// fakeLog remembers the entries, or fails.
+type fakeLog struct {
+	entries []change
+	err     error
+}
+
+func (f *fakeLog) Add(_ context.Context, c change) error {
+	if f.err == nil {
+		f.entries = append(f.entries, c)
+	}
+	return f.err
+}
+func (f *fakeLog) List(_ context.Context, person string, before int64, limit int) ([]change, error) {
+	return f.entries[:min(limit, len(f.entries))], f.err
+}
+func (f *fakeLog) did() string {
+	var out []string
+	for _, c := range f.entries {
+		out = append(out, strings.TrimSpace(c.Action+" "+c.Detail))
+	}
+	return strings.Join(out, "; ")
 }
 
 func roleApp(id string) OAuthClient {
@@ -115,7 +142,7 @@ func TestRoleDecidesAccess(t *testing.T) {
 
 func TestUsernameChangeTakesRolesAway(t *testing.T) {
 	change := func(roles *fakeRoles, list ...Identity) (*httptest.ResponseRecorder, *fakeKratos) {
-		k := &fakeKratos{state: sessionOK, session: fresh(person("admins")), list: list}
+		k := &fakeKratos{state: sessionOK, session: fresh(person("grafana")), list: list}
 		s := testServer(t, k, &fakeHydra{})
 		s.roles = roles
 		r := httptest.NewRequest(http.MethodPost, "https://auth.example/account/username", strings.NewReader(url.Values{"username": {"asha2"}}.Encode()))
@@ -153,18 +180,23 @@ func TestHomeWithoutKeto(t *testing.T) {
 
 func TestOwnBundles(t *testing.T) {
 	s := testServer(t, &fakeKratos{}, &fakeHydra{})
-	f := &fakeRoles{fails: 2}
-	s.roles = f
+	f, l := &fakeRoles{fails: 2}, &fakeLog{}
+	s.roles, s.changes = f, l
 	s.setOwnBundlesUntilDone(context.Background(), time.Millisecond)
-	if !slices.Equal(f.bundles["admins"], names(testCatalog.all())) || !slices.Equal(f.bundles["viewer"], []string{"grafana.view", "iam.viewer"}) || len(f.bundles) != 2 {
-		t.Errorf("bundles %v", f.bundles)
+	if len(f.applied) != 7 || l.did() != "bundle.change admins: +grafana.view +grafana.edit +grafana.admin +iam.viewer +iam.new_user.invite; bundle.change viewer: +grafana.view +iam.viewer" {
+		t.Errorf("%d changes, logged %q", len(f.applied), l.did())
+	}
+	f, s.changes = &fakeRoles{}, &fakeLog{err: errors.New("boom")}
+	s.roles = f
+	if s.setOwnBundles(context.Background()) == nil || len(f.applied) != 0 {
+		t.Error("roles were added without a log entry")
 	}
 }
 
 func TestRolesListIsInternal(t *testing.T) {
 	s := testServer(t, &fakeKratos{}, &fakeHydra{})
-	if w := get(s, "/roles"); w.Code != 404 {
-		t.Errorf("public listener answers %d", w.Code)
+	if w := get(s, "/roles"); w.Code != 303 || strings.Contains(w.Body.String(), "grafana.view") {
+		t.Errorf("without a sign-in the public listener answers %d", w.Code)
 	}
 	w := httptest.NewRecorder()
 	s.hookHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/roles", nil))
@@ -254,8 +286,18 @@ func TestKeto(t *testing.T) {
 	}
 	set := func(add, remove int, roles ...string) {
 		t.Helper()
-		if a, r, err := k.SetBundle(ctx, "tb", roles); a != add || r != remove || err != nil {
-			t.Errorf("set %v: %d added, %d removed, %v", roles, a, r, err)
+		h, err := k.Holdings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		diff, a, r := bundleDiff("tb", h.bundles["tb"], roles)
+		if len(a) != add || len(r) != remove {
+			t.Errorf("set %v: +%v -%v", roles, a, r)
+		}
+		if len(diff) > 0 {
+			if err := k.Change(ctx, diff); err != nil {
+				t.Error(err)
+			}
 		}
 	}
 	set(2, 0, "t.a", "t.b")

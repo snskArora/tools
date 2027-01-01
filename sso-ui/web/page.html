@@ -18,19 +18,24 @@
 </button>
 </div>
 </header>
-<main>
+<main{{if .Tabs}} class="wide"{{end}}>
+{{with .Tabs}}<nav class="tabs" aria-label="People and roles">{{range .}}<a href="{{.URL}}"{{if eq .Label $.Tab}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav>{{end}}
 <h1>{{.Title}}</h1>
 {{range .Notices}}<p class="notice{{if .Error}} error{{end}}" role="{{if .Error}}alert{{else}}status{{end}}">{{.Text}}</p>{{end}}
 {{with .Secret}}<p class="copy"><code>{{.}}</code></p>{{end}}
 {{with .Message}}<p>{{.}}</p>{{end}}
-{{range .Forms}}<section{{if .Title}} class="card"{{end}}>
+{{range .Tables}}{{with .Title}}<h2>{{.}}</h2>{{end}}
+{{with .Note}}<p class="detail">{{.}}</p>{{end}}
+<div class="scroll"><table><thead><tr>{{range .Head}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
+<tbody>{{range .Rows}}<tr>{{range .}}<td>{{if .URL}}<a href="{{.URL}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}}<br><span class="detail">{{.}}</span>{{end}}</td>{{end}}</tr>{{end}}</tbody></table></div>
+{{end}}{{range .Forms}}<section{{if .Title}} class="card"{{end}}>
 {{with .Title}}<h2>{{.}}</h2>{{end}}
 {{with .Note}}<p>{{.}}</p>{{end}}
 {{with .Image}}<img class="qr" src="{{.}}" width="256" height="256" alt="QR code for your authenticator app">{{end}}
 {{with .Secret}}<p class="detail">Cannot scan it? Type this key into the app: <code>{{.}}</code></p>{{end}}
 <form method="post" action="{{.Action}}">
 {{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
-{{range .Fields}}<label>{{.Label}}<input name="{{.Name}}" type="{{.Type}}" value="{{.Value}}"{{with .Autocomplete}} autocomplete="{{.}}"{{end}}{{if .Code}} inputmode="numeric" maxlength="6"{{end}}{{if .Required}} required{{end}}{{if .Disabled}} disabled{{end}}{{if .Focus}} autofocus{{end}} autocapitalize="none" spellcheck="false"></label>
+{{range .Fields}}{{if .Options}}<label>{{.Label}}<select name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Choose one</option>{{range .Options}}<optgroup label="{{.Group}}">{{range .Names}}<option>{{.}}</option>{{end}}</optgroup>{{end}}</select></label>{{else if eq .Type "checkbox"}}<label class="check"><input type="checkbox" name="{{.Name}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Label}}</label>{{else}}<label>{{.Label}}<input name="{{.Name}}" type="{{.Type}}" value="{{.Value}}"{{with .Autocomplete}} autocomplete="{{.}}"{{end}}{{if .Code}} inputmode="numeric" maxlength="6"{{end}}{{if .Required}} required{{end}}{{if .Disabled}} disabled{{end}}{{if .Focus}} autofocus{{end}} autocapitalize="none" spellcheck="false"></label>{{end}}
 {{range .Errors}}<p class="notice error" role="alert">{{.}}</p>{{end}}{{end}}
 {{$quiet := .Quiet}}{{range .Buttons}}<button type="submit"{{if .Name}} name="{{.Name}}" value="{{.Value}}"{{end}}{{if $quiet}} class="quiet"{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</button>{{range .Errors}}<p class="notice error" role="alert">{{.}}</p>{{end}}{{end}}
 </form>

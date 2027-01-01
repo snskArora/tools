@@ -36,14 +36,14 @@ type fakeKratos struct {
 	stored      string
 	others      []Session
 	othersEnded int
-	changes     []change
+	changes     []madeChange
 	created     any
 	list        []Identity
 	patchErr    error
 	unlinkErr   error
 }
 
-type change struct {
+type madeChange struct {
 	what string
 	ops  []patchOp
 }
@@ -53,7 +53,7 @@ func (f *fakeKratos) GetFlow(_ context.Context, kind, id, _ string) (*Flow, erro
 	return f.flow, f.flowErr
 }
 func (f *fakeKratos) PatchIdentity(_ context.Context, id string, ops ...patchOp) error {
-	f.changes = append(f.changes, change{"patch " + id, ops})
+	f.changes = append(f.changes, madeChange{"patch " + id, ops})
 	for _, op := range ops {
 		if op.Op != "add" && op.Op != "replace" && op.Op != "remove" {
 			return errors.New("kratos has no patch operation " + op.Op)
@@ -62,21 +62,21 @@ func (f *fakeKratos) PatchIdentity(_ context.Context, id string, ops ...patchOp)
 	return f.patchErr
 }
 func (f *fakeKratos) CreateIdentity(_ context.Context, body any) (string, error) {
-	f.changes = append(f.changes, change{what: "create"})
+	f.changes = append(f.changes, madeChange{what: "create"})
 	f.created = body
 	return testFlow, nil
 }
 func (f *fakeKratos) DeleteIdentity(_ context.Context, id string) error {
-	f.changes = append(f.changes, change{what: "delete " + id})
+	f.changes = append(f.changes, madeChange{what: "delete " + id})
 	return nil
 }
 func (f *fakeKratos) ListIdentities(context.Context) ([]Identity, error) { return f.list, nil }
 func (f *fakeKratos) SignInLink(_ context.Context, id string) (string, error) {
-	f.changes = append(f.changes, change{what: "link " + id})
+	f.changes = append(f.changes, madeChange{what: "link " + id})
 	return "https://auth.example/self-service/recovery?token=t", nil
 }
 func (f *fakeKratos) UnlinkGitHub(_ context.Context, id, github string) error {
-	f.changes = append(f.changes, change{what: "unlink " + id + " " + github})
+	f.changes = append(f.changes, madeChange{what: "unlink " + id + " " + github})
 	return f.unlinkErr
 }
 func (f *fakeKratos) GitHubToken(context.Context, string) (string, error)      { return "gh-token", nil }
@@ -84,6 +84,10 @@ func (f *fakeKratos) GetFlowError(context.Context, string) (string, error)     {
 func (f *fakeKratos) OtherSessions(context.Context, string) ([]Session, error) { return f.others, nil }
 func (f *fakeKratos) EndOtherSessions(context.Context, string) error           { f.othersEnded++; return nil }
 
+func (f *fakeKratos) EndAllSessions(_ context.Context, id string) error {
+	f.changes = append(f.changes, madeChange{what: "signout " + id})
+	return nil
+}
 func (f *fakeKratos) Whoami(_ context.Context, cookie string) (sessionState, *Session, error) {
 	f.gotCookies = append(f.gotCookies, cookie)
 	return f.state, f.session, f.whoamiErr
@@ -131,6 +135,8 @@ type fakeHydra struct {
 	loggedOut   string
 	client      *OAuthClient
 	clientErr   error
+	signedOut   []string
+	endErr      error
 }
 
 func (f *fakeHydra) GetConsent(context.Context, string) (*ConsentRequest, string, error) {
@@ -150,6 +156,10 @@ func (f *fakeHydra) GetLogout(context.Context, string) (*LogoutRequest, string, 
 func (f *fakeHydra) AcceptLogout(_ context.Context, challenge string) (string, error) {
 	f.loggedOut = challenge
 	return "https://auth.example/after", nil
+}
+func (f *fakeHydra) EndPerson(_ context.Context, subject string) error {
+	f.signedOut = append(f.signedOut, subject)
+	return f.endErr
 }
 func (f *fakeHydra) GetClient(context.Context, string) (*OAuthClient, error) {
 	return f.client, f.clientErr
@@ -172,7 +182,7 @@ func app(groups ...string) OAuthClient {
 func testServer(t *testing.T, k *fakeKratos, h *fakeHydra) *Server {
 	t.Helper()
 	cfg := Config{PublicURL: "https://auth.example", HookKey: testKey, Links: []Link{{Label: "Home", URL: "https://example.org"}}, AppOrigins: []string{"https://*.example.org"}}
-	s, err := newServer(cfg, k, h, &fakeRoles{k: k}, testCatalog, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := newServer(cfg, k, h, &fakeRoles{k: k}, testCatalog, &fakeLog{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

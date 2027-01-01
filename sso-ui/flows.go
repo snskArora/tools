@@ -129,7 +129,14 @@ func (k *Kratos) EndOtherSessions(ctx context.Context, cookie string) error {
 type field struct {
 	Name, Type, Value, Label, Autocomplete string
 	Required, Disabled, Code, Focus        bool
+	Options                                []option
+	Checked                                bool
 	Errors                                 []string
+}
+
+type option struct {
+	Group string
+	Names []string
 }
 
 type formView struct {
@@ -430,6 +437,9 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	held, rolesErr := s.roles.Held(r.Context(), id.ID, names(s.catalog.all()))
 	if rolesErr != nil {
 		s.log.Error("read roles", "err", rolesErr, "subject", id.ID)
+	}
+	if slices.Contains(held, permView) {
+		p.Menu = append(p.Menu, Link{"People and roles", "/people"})
 	}
 	if slices.Contains(held, permInvite) {
 		p.Menu = append(p.Menu, Link{"Invite someone", "/invites"})

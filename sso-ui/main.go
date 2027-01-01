@@ -33,11 +33,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	changes, err := openPostgres(cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
 	hc := &http.Client{
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	srv, err := newServer(cfg, &Kratos{public: cfg.KratosPublic, admin: cfg.KratosAdmin, hc: hc}, &Hydra{admin: cfg.HydraAdmin, hc: hc}, &Keto{read: cfg.KetoRead, write: cfg.KetoWrite, hc: hc}, catalog, log)
+	srv, err := newServer(cfg, &Kratos{public: cfg.KratosPublic, admin: cfg.KratosAdmin, hc: hc}, &Hydra{admin: cfg.HydraAdmin, hc: hc}, &Keto{read: cfg.KetoRead, write: cfg.KetoWrite, hc: hc}, catalog, changes, log)
 	if err != nil {
 		return err
 	}

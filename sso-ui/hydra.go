@@ -188,6 +188,16 @@ func (h *Hydra) AcceptLogout(ctx context.Context, challenge string) (string, err
 	return redirectTarget(b, "logout accept")
 }
 
+// EndPerson ends the person's remembered login and revokes every token they hold.
+func (h *Hydra) EndPerson(ctx context.Context, subject string) error {
+	if subject == "" {
+		return errors.New("sign-out without a person")
+	}
+	_, _, err := do(ctx, h.hc, call{method: http.MethodDelete, base: h.admin, path: "/admin/oauth2/auth/sessions/consent", query: url.Values{"subject": {subject}, "all": {"true"}}}, http.StatusNoContent, http.StatusNotFound)
+	_, _, err2 := do(ctx, h.hc, call{method: http.MethodDelete, base: h.admin, path: "/admin/oauth2/auth/sessions/login", query: url.Values{"subject": {subject}}}, http.StatusNoContent, http.StatusNotFound)
+	return errors.Join(err, err2)
+}
+
 func (h *Hydra) GetClient(ctx context.Context, id string) (*OAuthClient, error) {
 	status, b, err := do(ctx, h.hc, call{method: http.MethodGet, base: h.admin, path: "/admin/clients/" + url.PathEscape(id)}, http.StatusOK, http.StatusNotFound)
 	if err != nil {
