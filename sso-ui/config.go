@@ -27,6 +27,8 @@ type Config struct {
 	KetoWrite    string
 	RolesDir     string
 	DatabaseURL  string
+	Reconciler   string
+	ReconcileKey string
 	HookKey      string
 	GitHubAPI    string
 	LookupListen string
@@ -120,6 +122,13 @@ func loadConfig() (Config, error) {
 
 	if c.DatabaseURL = readKey("SSO_DB_URL"); c.DatabaseURL == "" {
 		errs = append(errs, errors.New("the change log needs a database (SSO_DB_URL_FILE or SSO_DB_URL)"))
+	}
+
+	if os.Getenv("RECONCILER_URL") != "" {
+		set(&c.Reconciler, "RECONCILER_URL", false)
+		if c.ReconcileKey = readKey("RECONCILER_KEY"); len(c.ReconcileKey) < 32 {
+			errs = append(errs, errors.New("RECONCILER_URL needs its key (RECONCILER_KEY_FILE or RECONCILER_KEY) of at least 32 characters"))
+		}
 	}
 
 	if c.LookupClient != "" {

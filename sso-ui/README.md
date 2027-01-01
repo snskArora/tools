@@ -13,7 +13,7 @@ Accounts are created by invite only.
 | `GET /sessions`, `POST /sessions` | public | Where the person is signed in, and signing out everywhere else. |
 | `GET /signup`, `POST /signup` | public | Creating an account from an invite link. |
 | `GET /invites`, `POST /invites`, `POST /invites/cancel` | public | Making and cancelling invite links. Needs the role `iam.new_user.invite`. |
-| `/people`, `/roles`, `/bundles`, `/log` | public | Who has which role, bundles, and the change log. Looking needs the role `iam.viewer`, changing the bundle `admins`. |
+| `/people`, `/roles`, `/bundles`, `/log` | public | Who has which role, custom roles, bundles, and the change log. Looking needs the role `iam.viewer`, changing the bundle `admins`. |
 | `/account`, `/account/...` | public | Changing the username or email, and choosing a verified email from GitHub. |
 | `GET /recovery`, `GET /error` | public | How to get a reset link (no email is sent), and Kratos' error page. |
 | `GET /consent` | public | Hydra sends the browser here after login. No page is shown when all is well. |
@@ -21,7 +21,7 @@ Accounts are created by invite only.
 | `GET /sso-ui/style.css`, `GET /sso-ui/theme.js` | public | Stylesheet and the light/dark toggle (same colors and `localStorage` key `theme` as the other sites; the choice is per hostname). |
 | `GET /healthz` | public | Liveness. |
 | `POST /hooks/token` | internal | Called by Hydra every time it issues tokens. |
-| `GET /roles` | internal | The live roles, for the user script. |
+| `GET /roles` | internal | The live roles, for the user script; `pending` holds the reason if a role gives nothing. |
 | `GET /lookup` | lookup | Asked by one app about one person. |
 
 ### Accounts and invites
@@ -40,9 +40,19 @@ Accounts are created by invite only.
 Each app has a role file (`*.jsonc` in `SSO_ROLES_DIR`): its OAuth client, and its roles from lowest to highest, each with the name the app itself uses (`app_role`). The service does not start with a faulty file.
 
 - Keto holds who has which role, directly (`Role:grafana.edit#members@User:<id>`) or through a bundle (`Role:grafana.edit#members@Bundle:admins#members`).
-- An app with `{"access": "roles"}` in its Hydra client metadata opens only for people with one of its roles. The token then carries `role`, the highest one they hold, and no `groups`. A role that is not in the files gives nothing.
-- At start the service makes two bundles match the files, and tries again every 10 seconds until it has: `admins` holds every role, `viewer` those marked `"viewer": true`. It leaves other bundles alone.
+- An app with `{"access": "roles"}` in its Hydra client metadata opens only for people with one of its roles. The token then carries `role`, the highest one they hold, and no `groups`. With `"adds_up": true` in the role file it carries `roles` instead, a list of all of them. A role that is neither in the files nor a custom role gives nothing.
+- At start the service makes two bundles match the files, and tries again every 10 seconds until it has: `admins` holds every role, custom ones too, `viewer` those marked `"viewer": true`. It leaves other bundles alone.
 - If Keto does not answer, nothing is granted and no token is refreshed.
+
+### Checks and custom roles
+
+`"check"` in a role file says how its roles are checked. A role that has not passed is `pending`: it gives nothing at sign-in and cannot be given on its own.
+
+- `grafana`: the role is Viewer, Editor or Admin.
+- `airflow`: the role exists in the running Airflow, asked through [iam-reconciler](../iam-reconciler/README.md). This one also allows custom roles, made on the pages by administrators and named `<app>.<name>`. A custom role passes if its permissions in the app are exactly the saved ones.
+- Roles are checked at start, and when a role is made, changed, opened or given. If the app does not answer, earlier results stay valid, also over a restart; a role that never passed stays pending.
+- A custom role is made in the app first and saved here only if the app then has it exactly. If that is unclear, the old state is restored and everything is checked again.
+- Without `RECONCILER_URL` there are no custom roles, and `"check": "airflow"` is refused at start.
 
 ### Managing people and roles
 
@@ -50,7 +60,7 @@ Each app has a role file (`*.jsonc` in `SSO_ROLES_DIR`): its OAuth client, and i
 - The last active administrator with two-step verification cannot lose `admins` or be disabled.
 - The bundles `admins` and `viewer` cannot be edited. A bundle that somebody has cannot be deleted, and a name that somebody still holds cannot be used for a new one.
 - **Change log:** one table in Postgres, written before the change is made. If that fails, nothing is given; taking away goes on, and the entry goes to the service's own log at level `ERROR`. A change that was logged and then failed gets a second entry, `failed`. Entries hold usernames and account ids, never email addresses. Changes of the bundles at start, invites, sign-ups, and username and email changes are logged too.
-- The database role needs only `SELECT`, and `INSERT` on the columns the service writes. It should not own the table. Columns: `id`, `at`, `written_by` (default `current_user`), `actor`, `actor_id`, `action`, `person`, `person_id`, `detail`.
+- The database role needs only `SELECT`, and `INSERT` on the columns the service writes. It should not own the table. Columns of `change_log`: `id`, `at`, `written_by` (default `current_user`), `actor`, `actor_id`, `action`, `person`, `person_id`, `detail`. Custom roles need two more tables, with full `SELECT`, `INSERT`, `UPDATE`, `DELETE`: `custom_role` (`name`, `app`, `title`, `base`, `permissions` jsonb, `changed_at`) and `role_check` (`name`, `print`, `ok`, `reason`, `checked_at`).
 
 ### Consent rules
 
@@ -61,7 +71,7 @@ Tokens are granted only if all of these hold. Otherwise nothing is granted, and 
 3. The session used a second factor, and the account still has one (Kratos keeps calling a session two-factor after TOTP is removed). Someone who has one but did not use it is sent to enter it. Someone who has none gets a page with a link to set it up, then continues to the app.
 4. The account holds a role in the app (see above). An app without `"access": "roles"` still goes by groups: the account is in one of those in its client metadata, `{"allowed_groups": ["koshpal", "admins"]}`. An app with neither admits nobody.
 
-Claims put in the tokens: `role` or `groups`; `email` with the `email` scope; `preferred_username` and `name` with the `profile` scope. Values come from the Kratos identity (`metadata_public.groups`, `traits`).
+Claims put in the tokens: `role`, `roles` or `groups`; `email` with the `email` scope; `preferred_username` and `name` with the `profile` scope. Values come from the Kratos identity (`metadata_public.groups`, `traits`).
 
 ### Token hook
 
@@ -96,8 +106,10 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `HYDRA_ADMIN_URL` | yes | Hydra admin API, in-cluster |
 | `KETO_READ_URL`, `KETO_WRITE_URL` | yes | Keto's two APIs, in-cluster. They have no login: let only this service reach them |
 | `SSO_ROLES_DIR` | yes | Folder with the role files |
-| `SSO_DB_URL_FILE` or `SSO_DB_URL` | yes | Postgres URL of the change log, role `sso_ui` |
+| `SSO_DB_URL_FILE` or `SSO_DB_URL` | yes | Postgres URL of the change log and custom roles, role `sso_ui` |
 | `TOKEN_HOOK_KEY_FILE` or `TOKEN_HOOK_KEY` | yes | Shared key for the token hook, 32 characters or more |
+| `RECONCILER_URL` | no | `iam-reconciler`, in-cluster. Turns on custom roles and the Airflow check |
+| `RECONCILER_KEY_FILE` or `RECONCILER_KEY` | with `RECONCILER_URL` | Its key, 32 characters or more |
 | `LOOKUP_CLIENT` | no | Client id of the app that may use the lookup; its `allowed_groups` decide `allowed` |
 | `LOOKUP_KEY_FILE` or `LOOKUP_KEY` | with `LOOKUP_CLIENT` | That app's key, 32 characters or more, different from the token hook key |
 | `SSO_LINKS` | no | Header and footer links: `Home=https://example.org,Notes=https://notes.example.org` |
@@ -107,7 +119,7 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `SSO_LOOKUP_LISTEN` | no | Lookup listener, default `:3002`. Never route it publicly. |
 | `SSO_HOOK_LISTEN` | no | Internal listener, default `:3001`. Never route it publicly. |
 
-The service keeps no state of its own; accounts and invites live in Kratos, roles in Keto, the change log in Postgres.
+The service keeps no state of its own; accounts and invites live in Kratos, roles in Keto, the change log and custom roles in Postgres.
 
 ## Build and test
 
@@ -116,7 +128,7 @@ make test
 make build
 ```
 
-`TEST_KETO_READ` and `TEST_KETO_WRITE` point one more test at a real, disposable Keto; `TEST_DB_URL` does the same for a disposable Postgres with the table in it; `TEST_ROLES_DIR` checks a folder of role files.
+`TEST_KETO_READ` and `TEST_KETO_WRITE` point one more test at a real, disposable Keto; `TEST_DB_URL` does the same for a disposable Postgres with the tables in it; `TEST_ROLES_DIR` checks a folder of role files.
 
 ## Image
 

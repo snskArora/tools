@@ -220,7 +220,7 @@ func TestLoadCatalog(t *testing.T) {
     {"name": "logs.read", "title": "Read", "app_role": "read", "viewer": true}, // trailing comma next
   ],
 }`
-	if c, err := load(good); err != nil || c.of("vmui-logs")[0].AppRole != "read" || c.of("") != nil {
+	if c, err := load(good); err != nil || c.of("vmui-logs").Roles[0].AppRole != "read" || len(c.of("").Roles) != 0 {
 		t.Fatalf("%v %v", c, err)
 	}
 	bad := map[string][]string{

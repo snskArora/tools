@@ -138,6 +138,8 @@ func (s *Server) failed(ctx context.Context, c change) {
 
 var actions = map[string]string{
 	"role.give": "gave", "role.take": "took away",
+	"role.create": "created role", "role.change": "changed role", "role.restore": "put role back", "role.keep": "kept a change made in the app",
+	"role.delete": "deleted role", "role.pending": "role is pending", "role.ready": "role is ready again",
 	"bundle.create": "created bundle", "bundle.change": "changed bundle", "bundle.delete": "deleted bundle",
 	"person.create": "created account", "person.disable": "disabled", "person.enable": "enabled", "person.delete": "deleted account",
 	"person.signout": "signed out everywhere", "person.username": "changed username", "person.email": "changed email",

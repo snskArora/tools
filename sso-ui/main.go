@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -17,7 +18,7 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      40 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
@@ -45,6 +46,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	srv.book = changes
+	if cfg.Reconciler != "" {
+		srv.apps = &Reconciler{base: cfg.Reconciler, key: cfg.ReconcileKey, hc: &http.Client{Timeout: 9 * time.Second, CheckRedirect: hc.CheckRedirect}}
+	} else if slices.ContainsFunc(catalog, func(a RoleApp) bool { return a.Check == checkAirflow }) {
+		return errors.New("a role file asks for checks against an app, which needs RECONCILER_URL")
+	}
 	srv.github = &GitHub{base: cfg.GitHubAPI, hc: hc}
 	servers := []*http.Server{newHTTPServer(cfg.Listen, srv.publicHandler()), newHTTPServer(cfg.HookListen, srv.hookHandler())}
 	if cfg.LookupClient != "" {
@@ -54,6 +61,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go srv.setOwnBundlesUntilDone(ctx, 10*time.Second)
+	if srv.managed() {
+		go srv.keepChecked(ctx, 15*time.Second)
+	}
 	failed := make(chan error, len(servers))
 	for _, hs := range servers {
 		go func() {

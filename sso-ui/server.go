@@ -66,7 +66,11 @@ type Server struct {
 	kratos   identityProvider
 	hydra    oauthProvider
 	roles    roleStore
-	catalog  Catalog
+	files    Catalog
+	state    roleState
+	book     roleBook
+	apps     appRoles // nil without a reconciler
+	recheck  chan struct{}
 	changes  changeLog
 	pages    *template.Template
 	log      *slog.Logger
@@ -78,7 +82,7 @@ func newServer(cfg Config, k identityProvider, h oauthProvider, roles roleStore,
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, kratos: k, hydra: h, roles: roles, catalog: catalog, changes: changes, pages: pages, log: log}, nil
+	return &Server{cfg: cfg, kratos: k, hydra: h, roles: roles, files: catalog, recheck: make(chan struct{}, 1), changes: changes, pages: pages, log: log}, nil
 }
 
 type page struct {
@@ -166,6 +170,11 @@ func (s *Server) publicHandler() http.Handler {
 	mux.HandleFunc("GET /people/{id}", s.handlePerson)
 	mux.HandleFunc("POST /people/{id}/{change}", s.handleChangePerson)
 	mux.HandleFunc("GET /roles", s.handleRolesPage)
+	mux.HandleFunc("POST /roles", s.handleCreateRole)
+	mux.HandleFunc("GET /roles/new", s.handleNewRole)
+	mux.HandleFunc("POST /roles/check", s.handleCheckRoles)
+	mux.HandleFunc("GET /roles/{name}", s.handleRole)
+	mux.HandleFunc("POST /roles/{name}/{change}", s.handleChangeRole)
 	mux.HandleFunc("GET /bundles", s.handleBundles)
 	mux.HandleFunc("POST /bundles", s.handleCreateBundle)
 	mux.HandleFunc("GET /bundles/{name}", s.handleBundle)

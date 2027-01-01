@@ -36,6 +36,8 @@ type Role struct {
 	AppRole string `json:"app_role,omitempty"`
 	// Viewer puts the role into the server-wide bundle "viewer".
 	Viewer bool `json:"viewer,omitempty"`
+	// Custom roles are made on the pages and are not in any file.
+	Custom bool `json:"-"`
 }
 
 // RoleApp is one role file. Roles are listed from lowest to highest: someone with several gets the last.
@@ -43,7 +45,11 @@ type RoleApp struct {
 	App    string `json:"app"`
 	Title  string `json:"title"`
 	Client string `json:"client,omitempty"`
-	Roles  []Role `json:"roles"`
+	// AddsUp: the app gets every role the person holds, not only the last one.
+	AddsUp bool `json:"adds_up,omitempty"`
+	// Check says how the roles are checked against the app; empty means not at all.
+	Check string `json:"check,omitempty"`
+	Roles []Role `json:"roles"`
 }
 
 type Catalog []RoleApp
@@ -88,6 +94,9 @@ func (c Catalog) check() error {
 		if apps[a.App] || (a.Client != "" && clients[a.Client]) {
 			bad("app %q or its client is listed twice", a.App)
 		}
+		if (a.AddsUp && a.Client == "") || (a.Check == checkAirflow && !a.AddsUp) || !slices.Contains([]string{"", checkGrafana, checkAirflow}, a.Check) {
+			bad("app %q: adds_up needs a client, and check is \"grafana\", or \"airflow\" together with adds_up", a.App)
+		}
 		apps[a.App], clients[a.Client] = true, true
 		for _, r := range a.Roles {
 			if !roleName.MatchString(r.Name) || len(r.Name) <= len(a.App) || r.Name[:len(a.App)+1] != a.App+"." {
@@ -128,13 +137,25 @@ func (c Catalog) viewers() []Role {
 	return slices.DeleteFunc(c.all(), func(r Role) bool { return !r.Viewer })
 }
 
-func (c Catalog) of(client string) []Role {
+func (c Catalog) of(client string) RoleApp {
 	for _, a := range c {
 		if client != "" && a.Client == client {
-			return a.Roles
+			return a
 		}
 	}
-	return nil
+	return RoleApp{}
+}
+
+// with returns the app and the role of that name.
+func (c Catalog) with(name string) (RoleApp, Role, bool) {
+	for _, a := range c {
+		for _, r := range a.Roles {
+			if r.Name == name {
+				return a, r, true
+			}
+		}
+	}
+	return RoleApp{}, Role{}, false
 }
 
 type roleStore interface {
@@ -359,10 +380,18 @@ func (k *Keto) Change(ctx context.Context, changes []tupleChange) error {
 	return err
 }
 
-// setOwnBundles keeps the two bundles that follow the role files: admins holds every role, viewer every view role.
 func (s *Server) setOwnBundles(ctx context.Context) error {
 	s.accounts.Lock()
 	defer s.accounts.Unlock()
+	return s.fillOwnBundles(ctx)
+}
+
+// fillOwnBundles keeps the two bundles nobody edits: admins holds every role, viewer every view role of the files.
+// Call it with s.accounts locked.
+func (s *Server) fillOwnBundles(ctx context.Context) error {
+	if err := s.loaded(); err != nil { // without the custom roles it would take them away from admins
+		return err
+	}
 	h, err := s.roles.Holdings(ctx)
 	if err != nil {
 		return err
@@ -370,12 +399,12 @@ func (s *Server) setOwnBundles(ctx context.Context) error {
 	for _, b := range []struct {
 		name  string
 		roles []Role
-	}{{bundleAdmins, s.catalog.all()}, {bundleViewer, s.catalog.viewers()}} {
+	}{{bundleAdmins, s.catalog().all()}, {bundleViewer, s.catalog().viewers()}} {
 		diff, added, removed := bundleDiff(b.name, h.bundles[b.name], names(b.roles))
 		if len(diff) == 0 {
 			continue
 		}
-		c := change{Actor: "role files", Action: "bundle.change", Detail: diffText(b.name, added, removed)}
+		c := change{Actor: "sso-ui", Action: "bundle.change", Detail: diffText(b.name, added, removed)}
 		if err := s.record(ctx, c); err != nil && len(added) > 0 {
 			return fmt.Errorf("bundle %s: %w", b.name, err)
 		}
@@ -405,7 +434,7 @@ func (s *Server) setOwnBundlesUntilDone(ctx context.Context, pause time.Duration
 
 // can says whether a person holds a role of the SSO itself. A role that is not in the files gives nothing.
 func (s *Server) can(ctx context.Context, person, role string) (bool, error) {
-	if !slices.Contains(names(s.catalog.all()), role) {
+	if !slices.Contains(names(s.catalog().all()), role) {
 		return false, nil
 	}
 	held, err := s.roles.Held(ctx, person, []string{role})
@@ -413,27 +442,66 @@ func (s *Server) can(ctx context.Context, person, role string) (bool, error) {
 }
 
 // access decides whether the person may open the app, and returns the claim that tells the app how.
-// Apps with "access": "roles" in their client metadata get one role of their own; the others still get groups.
+// Apps with "access": "roles" in their client metadata get roles of their own: the last one in the file, or all of
+// them if they add up. The other apps still get groups.
 func (s *Server) access(ctx context.Context, id Identity, c OAuthClient) (appClaim, bool, error) {
 	if !c.usesRoles() {
 		groups := id.MetadataPublic.Groups
 		return appClaim{"groups", orEmpty(groups)}, permitted(groups, c.AllowedGroups()), nil
 	}
-	roles := s.catalog.of(c.ID)
-	held, err := s.roles.Held(ctx, id.ID, names(roles))
+	app := s.catalog().of(c.ID)
+	if app.Check == checkAirflow {
+		if err := s.loaded(); err != nil {
+			return appClaim{}, false, err
+		}
+	}
+	held, err := s.roles.Held(ctx, id.ID, names(app.Roles))
 	if err != nil {
 		return appClaim{}, false, err
 	}
-	for _, r := range slices.Backward(roles) {
-		if slices.Contains(held, r.Name) {
-			return appClaim{"role", r.AppRole}, true, nil
+	var give []string
+	for _, r := range app.Roles {
+		if !slices.Contains(held, r.Name) {
+			continue
 		}
+		if why := s.pending(app, r); why != "" {
+			s.log.Warn("role is pending and gives nothing", "role", r.Name, "subject", id.ID, "why", why)
+			continue
+		}
+		give = append(give, r.AppRole)
 	}
-	return appClaim{}, false, nil
+	switch {
+	case len(give) == 0:
+		return appClaim{}, false, nil
+	case app.AddsUp:
+		return appClaim{"roles", give}, true, nil
+	}
+	return appClaim{"role", give[len(give)-1]}, true, nil
 }
 
 // handleRoles lists the live roles for scripts/17-sso-users.sh.
 func (s *Server) handleRoles(w http.ResponseWriter, _ *http.Request) {
+	type role struct {
+		Role
+		Pending string `json:"pending,omitempty"`
+	}
+	type app struct {
+		App   string `json:"app"`
+		Title string `json:"title"`
+		Roles []role `json:"roles"`
+	}
+	var apps []app
+	for _, a := range s.catalog() {
+		out := app{App: a.App, Title: a.Title}
+		for _, r := range a.Roles {
+			out.Roles = append(out.Roles, role{r, s.pending(a, r)})
+		}
+		apps = append(apps, out)
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"apps": s.catalog})
+	if s.loaded() != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		apps = nil
+	}
+	json.NewEncoder(w).Encode(map[string]any{"apps": apps})
 }

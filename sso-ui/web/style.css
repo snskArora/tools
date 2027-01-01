@@ -49,3 +49,8 @@ label select { display: block; width: 100%; margin-top: .3rem; padding: .6rem .7
 label select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 label.check { margin: 0 0 .5rem; color: var(--text); }
 label.check input { display: inline-block; width: auto; margin: 0 .5rem 0 0; }
+.boxes label { display: inline-block; margin: 0 1.1rem 0 0; color: var(--text); white-space: nowrap; }
+.boxes label input { display: inline-block; width: auto; margin: 0 .35rem 0 0; }
+tbody th { font-weight: 400; overflow-wrap: anywhere; }
+section form:has(.boxes) { max-width: none; }
+section form:has(.boxes) > label, section form:has(.boxes) > button { max-width: 22rem; }

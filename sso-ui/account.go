@@ -269,8 +269,15 @@ func (s *Server) owner(w http.ResponseWriter, r *http.Request, back string) *Ide
 	return id
 }
 
+// roleFormSize leaves room for every permission of a few hundred DAGs.
+const roleFormSize = 512 << 10
+
 func (s *Server) formValue(w http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	return s.formOf(w, r, 8192)
+}
+
+func (s *Server) formOf(w http.ResponseWriter, r *http.Request, size int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, size)
 	if err := r.ParseForm(); err != nil {
 		s.render(w, http.StatusBadRequest, page{Title: "Bad request", Message: "The form could not be read."})
 		return false

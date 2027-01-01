@@ -147,6 +147,7 @@ type formView struct {
 	Fields              []field
 	Buttons             []field
 	Quiet               bool
+	Grid                []gridRow
 }
 
 type notice struct {
@@ -434,7 +435,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := page{Title: "Hello, " + id.Traits.Username, Menu: []Link{{"Account settings", "/settings"}, {"Username and email", "/account"}, {"Where you are signed in", "/sessions"}}}
-	held, rolesErr := s.roles.Held(r.Context(), id.ID, names(s.catalog.all()))
+	held, rolesErr := s.roles.Held(r.Context(), id.ID, names(s.catalog().all()))
 	if rolesErr != nil {
 		s.log.Error("read roles", "err", rolesErr, "subject", id.ID)
 	}

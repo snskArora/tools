@@ -200,10 +200,10 @@ func (s *Server) handlePerson(w http.ResponseWriter, r *http.Request) {
 	p := managePage("People", who.Traits.Username)
 	p.Message = "Account " + stateText(*who) + ", two-step verification " + twoStepText(*who) + "."
 	p.Second = &Link{Label: "What changed for " + who.Traits.Username, URL: "/log?person=" + url.QueryEscape(who.ID)}
-	given, known := h.people[who.ID], names(s.catalog.all())
-	t := table{Title: "Access in each app", Note: "Every role counts, also through a bundle. An app gets the highest one.", Head: []string{"App", "Role", "All roles held"}}
+	given, known := h.people[who.ID], names(s.catalog().all())
+	t := table{Title: "Access in each app", Note: "Every role counts, also through a bundle.", Head: []string{"App", "Role", "All roles held"}}
 	all := h.effective(who.ID)
-	for _, a := range s.catalog {
+	for _, a := range s.catalog() {
 		var held []string
 		for _, role := range a.Roles {
 			if slices.Contains(all, role.Name) {
@@ -213,9 +213,17 @@ func (s *Server) handlePerson(w http.ResponseWriter, r *http.Request) {
 		if len(held) == 0 {
 			continue
 		}
+		var gets []string
+		for _, role := range a.Roles {
+			if a.Client != "" && slices.Contains(held, role.Name) && s.pending(a, role) == "" {
+				if gets = append(gets, role.AppRole); !a.AddsUp {
+					gets = gets[len(gets)-1:]
+				}
+			}
+		}
 		top := "-"
 		if a.Client != "" {
-			top = a.Roles[slices.IndexFunc(a.Roles, func(x Role) bool { return x.Name == held[len(held)-1] })].AppRole
+			top = orNone(gets)
 		}
 		t.Rows = append(t.Rows, []cell{{Text: a.Title}, {Text: top}, {Text: strings.Join(held, ", ")}})
 	}
@@ -236,7 +244,10 @@ func (s *Server) handlePerson(w http.ResponseWriter, r *http.Request) {
 		case !slices.Contains(known, g):
 			f.Note = "This role no longer exists, so it gives nothing."
 		default:
-			f.Note = s.catalog.title(g)
+			f.Note = s.catalog().title(g)
+			if a, role, _ := s.catalog().with(g); s.pending(a, role) != "" {
+				f.Note += ". Pending, so it gives nothing: " + s.pending(a, role)
+			}
 		}
 		p.Forms = append(p.Forms, f)
 	}
@@ -275,7 +286,7 @@ func (s *Server) choices(h holdings, given []string) []option {
 	if len(bundles) > 0 {
 		out = append(out, option{"Bundles", bundles})
 	}
-	for _, a := range s.catalog {
+	for _, a := range s.catalog() {
 		o := option{Group: a.Title}
 		for _, r := range a.Roles {
 			if !slices.Contains(given, r.Name) {
@@ -351,7 +362,7 @@ func (s *Server) handleChangePerson(w http.ResponseWriter, r *http.Request) {
 	switch what {
 	case "give":
 		_, isBundle := h.bundles[name]
-		if !isBundle && !slices.Contains(names(s.catalog.all()), name) {
+		if !isBundle && !slices.Contains(names(s.catalog().all()), name) {
 			s.refuse(w, back, "No such role", "Choose a role or bundle from the list.")
 			return
 		}
@@ -359,6 +370,10 @@ func (s *Server) handleChangePerson(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if name == bundleAdmins && !s.confirm(w, r, back, "Make "+who.Traits.Username+" an administrator?", "Administrators hold every role in every app, and can change everybody's roles, yours too.", "Yes, make them an administrator") {
+			return
+		}
+		if why := s.checkBeforeGiving(ctx, h, name); why != "" {
+			s.refuse(w, back, "This role is pending", why+" It can be given once the app confirms it.")
 			return
 		}
 		gives, entry = true, by(actor, "role.give", who, name)
@@ -407,6 +422,29 @@ func (s *Server) handleChangePerson(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, s.publicPath(back, nil), http.StatusSeeOther)
 }
 
+// checkBeforeGiving asks the app about the roles that are about to be given. It returns why a single role cannot be given;
+// a bundle can, and its pending roles give nothing until they are confirmed.
+func (s *Server) checkBeforeGiving(ctx context.Context, h holdings, name string) string {
+	roles := []string{name}
+	if !isRole(name) {
+		roles = h.bundles[name]
+	}
+	asked := map[string]bool{}
+	for _, n := range roles {
+		if a, _, ok := s.catalog().with(n); ok && a.Check == checkAirflow && !asked[a.App] {
+			asked[a.App] = true
+			if _, err := s.checkApp(ctx, a.App); err != nil {
+				s.log.Error("check roles before giving", "app", a.App, "err", err)
+			}
+		}
+	}
+	if !isRole(name) {
+		return ""
+	}
+	a, role, _ := s.catalog().with(name)
+	return s.pending(a, role)
+}
+
 // carryOut logs first and then makes the change. Giving access needs the log entry; taking it away does not.
 func (s *Server) carryOut(w http.ResponseWriter, r *http.Request, gives bool, entry change, apply func() error) bool {
 	if s.record(r.Context(), entry) != nil && gives {
@@ -416,6 +454,11 @@ func (s *Server) carryOut(w http.ResponseWriter, r *http.Request, gives bool, en
 	if err := apply(); err != nil {
 		s.failed(r.Context(), entry)
 		s.log.Error("change failed", "action", entry.Action, "person", entry.PersonID, "err", err)
+		var no appRefused
+		if errors.As(err, &no) {
+			s.refuse(w, strings.TrimSuffix(r.URL.Path, "/"+r.PathValue("change")), "The app refused it", string(no))
+			return false
+		}
 		s.render(w, http.StatusBadGateway, page{Title: "The change did not go through",
 			Message: "Some or all of it did not happen. Please look at the page again and repeat what is missing.", Second: &Link{Label: "Back", URL: strings.TrimSuffix(r.URL.Path, "/"+r.PathValue("change"))}})
 		return false
@@ -427,45 +470,11 @@ func (s *Server) endEverything(ctx context.Context, id string) error {
 	return errors.Join(s.kratos.EndAllSessions(ctx, id), s.hydra.EndPerson(ctx, id))
 }
 
-func (s *Server) handleRolesPage(w http.ResponseWriter, r *http.Request) {
-	id, h := s.viewer(w, r, "/roles")
-	if id == nil {
-		return
-	}
-	list, err := s.people(r.Context())
-	if err != nil {
-		s.problem(w, r, "list people", err)
-		return
-	}
-	p := managePage("Roles", "Roles")
-	p.Message = "Each app's roles come from its file in git. Lowest first: someone with several gets the last one they hold."
-	for _, a := range s.catalog {
-		t := table{Title: a.Title, Head: []string{"Role", "What it allows", "In bundles", "Who has it"}}
-		for _, role := range a.Roles {
-			var in, who []string
-			for b, roles := range h.bundles {
-				if slices.Contains(roles, role.Name) {
-					in = append(in, b)
-				}
-			}
-			slices.Sort(in)
-			for person := range h.people {
-				if slices.Contains(h.effective(person), role.Name) {
-					who = append(who, person)
-				}
-			}
-			t.Rows = append(t.Rows, []cell{{Text: role.Name}, {Text: role.Title}, {Text: orNone(in)}, {Text: orNone(usernames(list, who))}})
-		}
-		p.Tables = append(p.Tables, t)
-	}
-	s.render(w, http.StatusOK, p)
-}
-
 func ownBundle(name string) bool { return name == bundleAdmins || name == bundleViewer }
 
 func (s *Server) roleBoxes(have []string) []field {
 	var out []field
-	for _, r := range s.catalog.all() {
+	for _, r := range s.catalog().all() {
 		out = append(out, field{Name: "role", Type: "checkbox", Value: r.Name, Label: r.Name + " - " + r.Title, Checked: slices.Contains(have, r.Name)})
 	}
 	return out
@@ -504,7 +513,7 @@ func (s *Server) wantedRoles(w http.ResponseWriter, r *http.Request, back string
 	want := slices.Clone(r.PostForm["role"])
 	slices.Sort(want)
 	want = slices.Compact(want)
-	known := names(s.catalog.all())
+	known := names(s.catalog().all())
 	if len(want) == 0 || slices.ContainsFunc(want, func(x string) bool { return !slices.Contains(known, x) }) {
 		s.refuse(w, back, "Choose at least one role", "A bundle needs at least one of the listed roles.")
 		return nil
@@ -572,7 +581,7 @@ func (s *Server) handleBundle(w http.ResponseWriter, r *http.Request) {
 	p.Second = &Link{Label: "All bundles", URL: "/bundles"}
 	t := table{Head: []string{"Role", "What it allows"}}
 	for _, role := range have {
-		title := s.catalog.title(role)
+		title := s.catalog().title(role)
 		if title == "" {
 			title = "This role no longer exists, so it gives nothing."
 		}
