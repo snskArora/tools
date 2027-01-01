@@ -125,7 +125,7 @@ func TestHydraConsent(t *testing.T) {
 	if _, _, err := h.GetConsent(ctx, "old"); !errors.Is(err, errChallengeUnknown) {
 		t.Fatalf("an expired challenge (401) must read as unknown, got %v", err)
 	}
-	to, err := h.AcceptConsent(ctx, cr, claimsFor(person("grafana"), cr.RequestedScope, "s-1"))
+	to, err := h.AcceptConsent(ctx, cr, claimsFor(person("grafana"), cr.RequestedScope, "s-1", appClaim{"groups", []string{"grafana"}}))
 	if err != nil || to == "" {
 		t.Fatalf("to %q err %v", to, err)
 	}
@@ -274,12 +274,15 @@ func TestLoadConfig(t *testing.T) {
 		"KRATOS_PUBLIC_URL": "http://kratos-public",
 		"KRATOS_ADMIN_URL":  "http://kratos-admin",
 		"HYDRA_ADMIN_URL":   "http://hydra-admin:4445",
+		"KETO_READ_URL":     "http://keto-read",
+		"KETO_WRITE_URL":    "http://keto-write",
+		"SSO_ROLES_DIR":     "/roles",
 		"TOKEN_HOOK_KEY":    key,
 		"SSO_LINKS":         "Home=https://example.org, Notes=https://notes.example.org",
 		"SSO_APP_ORIGINS":   "https://*.example.org https://app.example.net",
 	}
 	set := func(t *testing.T, over map[string]string) {
-		for _, k := range []string{"SSO_PUBLIC_URL", "KRATOS_PUBLIC_URL", "KRATOS_ADMIN_URL", "HYDRA_ADMIN_URL", "TOKEN_HOOK_KEY", "TOKEN_HOOK_KEY_FILE", "SSO_LINKS", "SSO_APP_ORIGINS", "LOOKUP_CLIENT", "LOOKUP_KEY", "LOOKUP_KEY_FILE", "SSO_LISTEN", "SSO_HOOK_LISTEN"} {
+		for _, k := range []string{"SSO_PUBLIC_URL", "KRATOS_PUBLIC_URL", "KRATOS_ADMIN_URL", "HYDRA_ADMIN_URL", "KETO_READ_URL", "KETO_WRITE_URL", "SSO_ROLES_DIR", "TOKEN_HOOK_KEY", "TOKEN_HOOK_KEY_FILE", "SSO_LINKS", "SSO_APP_ORIGINS", "LOOKUP_CLIENT", "LOOKUP_KEY", "LOOKUP_KEY_FILE", "SSO_LISTEN", "SSO_HOOK_LISTEN"} {
 			t.Setenv(k, "")
 		}
 		for k, v := range good {
@@ -317,6 +320,8 @@ func TestLoadConfig(t *testing.T) {
 		"public url without userinfo":      {"SSO_PUBLIC_URL": "https://u:p@auth.example"},
 		"missing kratos admin url":         {"KRATOS_ADMIN_URL": ""},
 		"hydra url with odd scheme":        {"HYDRA_ADMIN_URL": "ftp://hydra-admin"},
+		"missing keto url":                 {"KETO_WRITE_URL": ""},
+		"missing role folder":              {"SSO_ROLES_DIR": ""},
 		"short hook key":                   {"TOKEN_HOOK_KEY": "short"},
 		"missing hook key":                 {"TOKEN_HOOK_KEY": ""},
 		"unreadable hook key file":         {"TOKEN_HOOK_KEY": "", "TOKEN_HOOK_KEY_FILE": "/nonexistent/key"},

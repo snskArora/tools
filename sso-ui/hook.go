@@ -30,7 +30,7 @@ type tokenHookResponse struct {
 }
 
 // handleTokenHook is called by Hydra each time it issues tokens. For a person's tokens it
-// re-reads the account and the sign-in session, so a disabled account, a lost group or a
+// re-reads the account and the sign-in session, so a disabled account, a lost role or a
 // sign-out stops the next refresh.
 func (s *Server) handleTokenHook(w http.ResponseWriter, r *http.Request) {
 	want := "Bearer " + s.cfg.HookKey
@@ -98,12 +98,18 @@ func (s *Server) handleTokenHook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	if !permitted(id.MetadataPublic.Groups, client.AllowedGroups()) {
-		refuse("not in a group this app allows")
+	rights, allowed, err := s.access(ctx, *id, *client)
+	if err != nil {
+		s.log.Error("token hook: read roles", "err", err)
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	if !allowed {
+		refuse("no role or group this app allows")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	out := claimsFor(*id, req.Request.GrantedScopes, sessionID)
+	out := claimsFor(*id, req.Request.GrantedScopes, sessionID, rights)
 	// The answer replaces all of Hydra's own extra claims. Without sid, an app cannot sign the person out.
 	if sid, _ := req.Session.IDToken.Claims.Extra["sid"].(string); sid != "" {
 		out.IDToken["sid"] = sid

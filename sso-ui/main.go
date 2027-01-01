@@ -29,11 +29,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	catalog, err := loadCatalog(cfg.RolesDir)
+	if err != nil {
+		return err
+	}
 	hc := &http.Client{
 		Timeout:       5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	srv, err := newServer(cfg, &Kratos{public: cfg.KratosPublic, admin: cfg.KratosAdmin, hc: hc}, &Hydra{admin: cfg.HydraAdmin, hc: hc}, log)
+	srv, err := newServer(cfg, &Kratos{public: cfg.KratosPublic, admin: cfg.KratosAdmin, hc: hc}, &Hydra{admin: cfg.HydraAdmin, hc: hc}, &Keto{read: cfg.KetoRead, write: cfg.KetoWrite, hc: hc}, catalog, log)
 	if err != nil {
 		return err
 	}
@@ -45,6 +49,7 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go srv.setOwnBundlesUntilDone(ctx, 10*time.Second)
 	failed := make(chan error, len(servers))
 	for _, hs := range servers {
 		go func() {

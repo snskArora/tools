@@ -27,6 +27,14 @@ func (c OAuthClient) DisplayName() string {
 	return c.ID
 }
 
+// usesRoles: the app takes its role from Keto instead of a list of groups.
+func (c OAuthClient) usesRoles() bool {
+	var m struct {
+		Access string `json:"access"`
+	}
+	return len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &m) == nil && m.Access == "roles"
+}
+
 func (c OAuthClient) AllowedGroups() []string {
 	var m struct {
 		AllowedGroups []string `json:"allowed_groups"`

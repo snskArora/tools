@@ -121,7 +121,7 @@ func TestHomeAndSessions(t *testing.T) {
 	page := func(k *fakeKratos, path string) *httptest.ResponseRecorder {
 		return get(testServer(t, k, &fakeHydra{}), path)
 	}
-	wants(t, page(&fakeKratos{state: sessionOK, session: full}, "/").Body.String(), "Hello, asha", "Your groups: grafana")
+	wants(t, page(&fakeKratos{state: sessionOK, session: full}, "/").Body.String(), "Hello, asha", "Your roles: grafana.view")
 	wants(t, page(&fakeKratos{state: sessionOK, session: &Session{AAL: "aal2", Identity: person()}}, "/").Body.String(), "You have no roles yet")
 	wants(t, page(&fakeKratos{state: sessionOK, session: &Session{AAL: "aal1", Identity: person()}}, "/welcome").Body.String(), "One step is left")
 	if w := page(&fakeKratos{}, "/"); w.Code != 303 || !strings.Contains(w.Header().Get("Location"), "/self-service/login/browser") {

@@ -427,7 +427,11 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := page{Title: "Hello, " + id.Traits.Username, Menu: []Link{{"Account settings", "/settings"}, {"Username and email", "/account"}, {"Where you are signed in", "/sessions"}}}
-	if can(*id, permInvite) {
+	held, rolesErr := s.roles.Held(r.Context(), id.ID, names(s.catalog.all()))
+	if rolesErr != nil {
+		s.log.Error("read roles", "err", rolesErr, "subject", id.ID)
+	}
+	if slices.Contains(held, permInvite) {
 		p.Menu = append(p.Menu, Link{"Invite someone", "/invites"})
 	}
 	p.Menu = append(p.Menu, Link{"Sign out", "/logout"})
@@ -451,11 +455,16 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	case dropped:
 		p.Notices = append(p.Notices, notice{Text: "GitHub was unlinked, because no email was chosen from it. You can link it again in account settings."})
 	}
-	if len(id.MetadataPublic.Groups) == 0 {
+	switch {
+	case rolesErr != nil:
+		p.Notices = append(p.Notices, notice{Text: "Your roles cannot be read right now, so most apps will not open. Please try again in a few minutes.", Error: true})
+	case len(held) == 0 && len(id.MetadataPublic.Groups) == 0:
 		p.Message = "You have no roles yet, so nothing protected is visible to you. Ask the administrator for access."
-	} else {
+	default:
 		p.Message = "You are signed in. Open an app from the links at the top."
-		p.Detail = "Your groups: " + strings.Join(id.MetadataPublic.Groups, ", ")
+		if len(held) > 0 {
+			p.Detail = "Your roles: " + strings.Join(held, ", ")
+		}
 	}
 	if !id.EmailVerified() {
 		p.Notices = append(p.Notices, notice{Text: "Your email is not verified yet. Link GitHub to verify it; apps that need your email stay closed until then."})

@@ -23,6 +23,9 @@ type Config struct {
 	KratosPublic string
 	KratosAdmin  string
 	HydraAdmin   string
+	KetoRead     string
+	KetoWrite    string
+	RolesDir     string
 	HookKey      string
 	GitHubAPI    string
 	LookupListen string
@@ -90,6 +93,11 @@ func loadConfig() (Config, error) {
 	set(&c.KratosPublic, "KRATOS_PUBLIC_URL", false)
 	set(&c.KratosAdmin, "KRATOS_ADMIN_URL", false)
 	set(&c.HydraAdmin, "HYDRA_ADMIN_URL", false)
+	set(&c.KetoRead, "KETO_READ_URL", false)
+	set(&c.KetoWrite, "KETO_WRITE_URL", false)
+	if c.RolesDir = os.Getenv("SSO_ROLES_DIR"); c.RolesDir == "" {
+		errs = append(errs, errors.New("SSO_ROLES_DIR must be the folder with the role files"))
+	}
 
 	c.GitHubAPI = env("GITHUB_API_URL", "https://api.github.com")
 

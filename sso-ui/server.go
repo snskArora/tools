@@ -63,17 +63,19 @@ type Server struct {
 	cfg      Config
 	kratos   identityProvider
 	hydra    oauthProvider
+	roles    roleStore
+	catalog  Catalog
 	pages    *template.Template
 	log      *slog.Logger
 }
 
-func newServer(cfg Config, k identityProvider, h oauthProvider, log *slog.Logger) (*Server, error) {
+func newServer(cfg Config, k identityProvider, h oauthProvider, roles roleStore, catalog Catalog, log *slog.Logger) (*Server, error) {
 	version := fmt.Sprintf("%x", sha256.Sum256(append(slices.Clone(styleCSS), themeJS...)))[:12]
 	pages, err := template.New("").Funcs(template.FuncMap{"assets": func() string { return version }}).ParseFS(templateFiles, "web/*.html")
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, kratos: k, hydra: h, pages: pages, log: log}, nil
+	return &Server{cfg: cfg, kratos: k, hydra: h, roles: roles, catalog: catalog, pages: pages, log: log}, nil
 }
 
 type page struct {
@@ -182,5 +184,6 @@ func (s *Server) publicHandler() http.Handler {
 func (s *Server) hookHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /hooks/token", s.handleTokenHook)
+	mux.HandleFunc("GET /roles", s.handleRoles)
 	return mux
 }

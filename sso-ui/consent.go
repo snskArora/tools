@@ -83,8 +83,13 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !permitted(id.MetadataPublic.Groups, cr.Client.AllowedGroups()) {
-		deny("not in a group this app allows", "No access to "+app, "Your account is not allowed to use "+app+". Ask the administrator for access.")
+	rights, allowed, err := s.access(ctx, id, cr.Client)
+	if err != nil {
+		s.problem(w, r, "read roles", err)
+		return
+	}
+	if !allowed {
+		deny("no role or group this app allows", "No access to "+app, "Your account is not allowed to use "+app+". Ask the administrator for access.")
 		return
 	}
 
@@ -102,7 +107,7 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	to, err := s.hydra.AcceptConsent(ctx, cr, claimsFor(id, cr.RequestedScope, session.ID))
+	to, err := s.hydra.AcceptConsent(ctx, cr, claimsFor(id, cr.RequestedScope, session.ID, rights))
 	if err != nil {
 		s.problem(w, r, "accept consent", err)
 		return

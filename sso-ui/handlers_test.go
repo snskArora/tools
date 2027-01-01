@@ -172,7 +172,7 @@ func app(groups ...string) OAuthClient {
 func testServer(t *testing.T, k *fakeKratos, h *fakeHydra) *Server {
 	t.Helper()
 	cfg := Config{PublicURL: "https://auth.example", HookKey: testKey, Links: []Link{{Label: "Home", URL: "https://example.org"}}, AppOrigins: []string{"https://*.example.org"}}
-	s, err := newServer(cfg, k, h, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := newServer(cfg, k, h, &fakeRoles{k: k}, testCatalog, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

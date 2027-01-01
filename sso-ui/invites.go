@@ -20,7 +20,15 @@ func inviteHash(secret string) string {
 
 func (s *Server) inviter(w http.ResponseWriter, r *http.Request) *Identity {
 	id := s.owner(w, r, "/invites")
-	if id != nil && !can(*id, permInvite) {
+	if id == nil {
+		return nil
+	}
+	allowed, err := s.can(r.Context(), id.ID, permInvite)
+	if err != nil {
+		s.problem(w, r, "read roles", err)
+		return nil
+	}
+	if !allowed {
 		s.log.Warn("invites refused", "subject", id.ID)
 		s.render(w, http.StatusForbidden, page{Title: "Not allowed", Message: "Your account may not invite people.", Second: backHome})
 		return nil
@@ -40,7 +48,7 @@ func (s *Server) invitesPage(w http.ResponseWriter, r *http.Request, link string
 		s.problem(w, r, "list invites", err)
 		return
 	}
-	p := page{Title: "Invite someone", Second: backHome, Message: "A link lets one person create one account within 24 hours. The account starts without any groups."}
+	p := page{Title: "Invite someone", Second: backHome, Message: "A link lets one person create one account within 24 hours. The account starts without any roles."}
 	if link != "" {
 		p.Notices = []notice{{Text: "Send this link to one person, over a channel you trust. It is shown only now."}}
 		p.Secret = link

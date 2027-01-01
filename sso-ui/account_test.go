@@ -92,7 +92,7 @@ func TestEmailReachesAppsOnlyWhenVerified(t *testing.T) {
 	}{{"created by the admin", nil, true}, {"signed up", ptr(""), false}, {"verified", ptr("asha@example.org"), true}, {"verified another address", ptr("old@example.org"), false}} {
 		i := person("grafana")
 		i.MetadataPublic.EmailVerified = tc.marker
-		if _, got := claimsFor(i, []string{"email"}, "s").IDToken["email"]; got != tc.want {
+		if _, got := claimsFor(i, []string{"email"}, "s", appClaim{"role", "x"}).IDToken["email"]; got != tc.want {
 			t.Errorf("%s: email in token = %v", tc.name, got)
 		}
 		h := &fakeHydra{consent: &ConsentRequest{Challenge: "c", Subject: "user-1", RequestedScope: []string{"email"}, Client: app("grafana")}}

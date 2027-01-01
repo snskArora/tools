@@ -19,7 +19,6 @@ const (
 	invitePrefix     = "invite-"
 	inviteMailDomain = "@invite.invalid"
 	freshFor         = 15 * time.Minute
-	adminGroup       = "admins"
 	permInvite       = "iam.new_user.invite"
 )
 
@@ -74,15 +73,6 @@ func (i Identity) GitHubPending() bool {
 
 func (i Identity) openInvite() bool {
 	return i.MetadataAdmin.Invite != nil && !i.Active() && strings.HasPrefix(i.Traits.Username, invitePrefix)
-}
-
-// can says whether a person holds a permission. Until permissions get their own mapping, admins hold all of them.
-func can(i Identity, permission string) bool {
-	switch permission {
-	case permInvite:
-		return slices.Contains(i.MetadataPublic.Groups, adminGroup)
-	}
-	return false
 }
 
 func usernameProblem(name string) string {
@@ -303,7 +293,7 @@ func (s *Server) accountPage(w http.ResponseWriter, status int, id *Identity, no
 	}
 	p.Forms = []formView{
 		{Title: "Username", Action: "/account/username", Quiet: true, Buttons: button("Change username"),
-			Note:   "Now: " + id.Traits.Username + ". A new username removes all your groups: every app closes until the administrator adds them again.",
+			Note:   "Now: " + id.Traits.Username + ". A new username removes all your roles: every app closes until the administrator gives them back.",
 			Fields: []field{{Name: "username", Type: "text", Label: "New username", Autocomplete: "username", Required: true}}},
 		mail,
 	}
@@ -326,7 +316,24 @@ func (s *Server) handleUsername(w http.ResponseWriter, r *http.Request) {
 	if why == "" && name == id.Traits.Username {
 		why = "That is already your username."
 	}
+	s.accounts.Lock()
+	defer s.accounts.Unlock()
 	if why == "" {
+		// Checked before the roles go, so that a taken name costs nobody their access.
+		list, err := s.kratos.ListIdentities(r.Context())
+		if err != nil {
+			s.problem(w, r, "look for username", err)
+			return
+		}
+		if slices.ContainsFunc(list, func(i Identity) bool { return i.ID != id.ID && i.Traits.Username == name }) {
+			why = "This username is taken."
+		}
+	}
+	if why == "" {
+		if err := s.roles.RemovePerson(r.Context(), id.ID); err != nil {
+			s.problem(w, r, "remove roles", err)
+			return
+		}
 		err := s.kratos.PatchIdentity(r.Context(), id.ID,
 			patchOp{Op: "replace", Path: "/traits/username", Value: name},
 			patchOp{Op: "add", Path: "/metadata_public/groups", Value: []string{}})
@@ -342,7 +349,7 @@ func (s *Server) handleUsername(w http.ResponseWriter, r *http.Request) {
 		s.accountPage(w, http.StatusUnprocessableEntity, id, notice{Text: why, Error: true})
 		return
 	}
-	s.log.Info("username changed, groups removed", "subject", id.ID)
+	s.log.Info("username changed, roles and groups removed", "subject", id.ID)
 	http.Redirect(w, r, s.publicPath("/", nil), http.StatusSeeOther)
 }
 

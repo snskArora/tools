@@ -1,6 +1,6 @@
 # sso-ui
 
-The pages of the homelab single sign-on, and the part that decides whether a signed-in person gets tokens for an app. It sits between [Ory Hydra](https://github.com/ory/hydra) (OAuth2 / OpenID Connect) and [Ory Kratos](https://github.com/ory/kratos) (accounts and sessions). Go, standard library only.
+The pages of the homelab single sign-on, and the part that decides whether a signed-in person gets tokens for an app. It sits between [Ory Hydra](https://github.com/ory/hydra) (OAuth2 / OpenID Connect) and [Ory Kratos](https://github.com/ory/kratos) (accounts and sessions), and asks [Ory Keto](https://github.com/ory/keto) who holds which role. Go; one outside library, [hujson](https://github.com/tailscale/hujson), reads the role files.
 
 Accounts are created by invite only.
 
@@ -8,11 +8,11 @@ Accounts are created by invite only.
 
 | Endpoint | Listener | Purpose |
 |---|---|---|
-| `GET /`, `GET /welcome` | public | The signed-in person's start page: their groups, what is still missing, links to the rest. |
+| `GET /`, `GET /welcome` | public | The signed-in person's start page: their roles, what is still missing, links to the rest. |
 | `GET /login`, `GET /settings` | public | Sign-in (username and password or GitHub, then the code) and account settings (authenticator app, GitHub, password). The forms post straight to Kratos; this service never sees a password. |
 | `GET /sessions`, `POST /sessions` | public | Where the person is signed in, and signing out everywhere else. |
 | `GET /signup`, `POST /signup` | public | Creating an account from an invite link. |
-| `GET /invites`, `POST /invites`, `POST /invites/cancel` | public | Making and cancelling invite links. Permission `iam.new_user.invite`; until permissions have a mapping, the group `admins` holds it. |
+| `GET /invites`, `POST /invites`, `POST /invites/cancel` | public | Making and cancelling invite links. Needs the role `iam.new_user.invite`. |
 | `/account`, `/account/...` | public | Changing the username or email, and choosing a verified email from GitHub. |
 | `GET /recovery`, `GET /error` | public | How to get a reset link (no email is sent), and Kratos' error page. |
 | `GET /consent` | public | Hydra sends the browser here after login. No page is shown when all is well. |
@@ -20,6 +20,7 @@ Accounts are created by invite only.
 | `GET /sso-ui/style.css`, `GET /sso-ui/theme.js` | public | Stylesheet and the light/dark toggle (same colors and `localStorage` key `theme` as the other sites; the choice is per hostname). |
 | `GET /healthz` | public | Liveness. |
 | `POST /hooks/token` | internal | Called by Hydra every time it issues tokens. |
+| `GET /roles` | internal | The live roles, for the user script. |
 | `GET /lookup` | lookup | Asked by one app about one person. |
 
 ### Accounts and invites
@@ -29,9 +30,18 @@ Accounts are created by invite only.
 - **Refused usernames:** `admin`, `root`, anything starting with `sunny` or `invite-`, and taken ones.
 - **Verified email:** `metadata_public.email_verified` holds the address that was verified, through GitHub (scope `user:email`). Without the marker the account was made by the administrator, who vouches for the address. An app that asks for the `email` scope opens only with a verified one, and no token carries an unverified one.
 - **GitHub and the account must have the same email.** After linking, the person picks one of GitHub's verified addresses. Leaving without picking unlinks GitHub at the next visit to the start page or an app. An address that another account already has verified is refused.
-- **Changing the email** unlinks GitHub and makes it unverified. **Changing the username** removes all groups.
+- **Changing the email** unlinks GitHub and makes it unverified. **Changing the username** removes all roles and groups.
 - `/account` and `/invites` need a code and a sign-in from the last 15 minutes.
 - Checks and changes on accounts are one step only inside one process: run a single replica.
+
+### Roles
+
+Each app has a role file (`*.jsonc` in `SSO_ROLES_DIR`): its OAuth client, and its roles from lowest to highest, each with the name the app itself uses (`app_role`). The service does not start with a faulty file.
+
+- Keto holds who has which role, directly (`Role:grafana.edit#members@User:<id>`) or through a bundle (`Role:grafana.edit#members@Bundle:admins#members`).
+- An app with `{"access": "roles"}` in its Hydra client metadata opens only for people with one of its roles. The token then carries `role`, the highest one they hold, and no `groups`. A role that is not in the files gives nothing.
+- At start the service makes two bundles match the files, and tries again every 10 seconds until it has: `admins` holds every role, `viewer` those marked `"viewer": true`. It leaves other bundles alone.
+- If Keto does not answer, nothing is granted and no token is refreshed.
 
 ### Consent rules
 
@@ -40,13 +50,13 @@ Tokens are granted only if all of these hold. Otherwise nothing is granted, and 
 1. The browser has a live Kratos session, and it belongs to the same account Hydra is asking about.
 2. The account is active.
 3. The session used a second factor, and the account still has one (Kratos keeps calling a session two-factor after TOTP is removed). Someone who has one but did not use it is sent to enter it. Someone who has none gets a page with a link to set it up, then continues to the app.
-4. The account is in at least one group the app allows. An app lists them in its Hydra client metadata as `{"allowed_groups": ["grafana", "admins"]}`. An app with no list admits nobody.
+4. The account holds a role in the app (see above). An app without `"access": "roles"` still goes by groups: the account is in one of those in its client metadata, `{"allowed_groups": ["koshpal", "admins"]}`. An app with neither admits nobody.
 
-Claims put in the tokens: `groups` always; `email` with the `email` scope; `preferred_username` and `name` with the `profile` scope. Values come from the Kratos identity (`metadata_public.groups`, `traits`).
+Claims put in the tokens: `role` or `groups`; `email` with the `email` scope; `preferred_username` and `name` with the `profile` scope. Values come from the Kratos identity (`metadata_public.groups`, `traits`).
 
 ### Token hook
 
-On each code exchange and each refresh, the account, the app and the sign-in session are read again. A disabled or deleted account, one that lost its group or removed its TOTP, or one whose sign-in session has ended (signed out, expired, or ended by the admin) gets no new token, and the claims are rebuilt from the current account. Other grant types pass through unchanged. Hydra must send `Authorization: Bearer <key>`.
+On each code exchange and each refresh, the account, the app and the sign-in session are read again. A disabled or deleted account, one that lost its role or removed its TOTP, or one whose sign-in session has ended (signed out, expired, or ended by the admin) gets no new token, and the claims are rebuilt from the current account. Other grant types pass through unchanged. Hydra must send `Authorization: Bearer <key>`.
 
 ### Lookup
 
@@ -75,6 +85,8 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `KRATOS_PUBLIC_URL` | yes | Kratos public API, in-cluster |
 | `KRATOS_ADMIN_URL` | yes | Kratos admin API, in-cluster |
 | `HYDRA_ADMIN_URL` | yes | Hydra admin API, in-cluster |
+| `KETO_READ_URL`, `KETO_WRITE_URL` | yes | Keto's two APIs, in-cluster. They have no login: let only this service reach them |
+| `SSO_ROLES_DIR` | yes | Folder with the role files |
 | `TOKEN_HOOK_KEY_FILE` or `TOKEN_HOOK_KEY` | yes | Shared key for the token hook, 32 characters or more |
 | `LOOKUP_CLIENT` | no | Client id of the app that may use the lookup; its `allowed_groups` decide `allowed` |
 | `LOOKUP_KEY_FILE` or `LOOKUP_KEY` | with `LOOKUP_CLIENT` | That app's key, 32 characters or more, different from the token hook key |
@@ -85,7 +97,7 @@ A visit with no session says "You are not signed in". If the browser still holds
 | `SSO_LOOKUP_LISTEN` | no | Lookup listener, default `:3002`. Never route it publicly. |
 | `SSO_HOOK_LISTEN` | no | Internal listener, default `:3001`. Never route it publicly. |
 
-The service keeps no state of its own; accounts and invites live in Kratos.
+The service keeps no state of its own; accounts and invites live in Kratos, roles in Keto.
 
 ## Build and test
 
@@ -93,6 +105,8 @@ The service keeps no state of its own; accounts and invites live in Kratos.
 make test
 make build
 ```
+
+`TEST_KETO_READ` and `TEST_KETO_WRITE` point one more test at a real, disposable Keto; `TEST_ROLES_DIR` checks a folder of role files.
 
 ## Image
 
